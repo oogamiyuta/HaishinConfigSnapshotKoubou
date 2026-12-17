@@ -1,0 +1,196 @@
+Imports System.Collections.Generic
+Imports System.Drawing
+Imports System.IO
+Imports System.Windows.Forms
+
+Public Class MainForm
+    Inherits Form
+
+    Private ReadOnly _targetBox As New TextBox()
+    Private ReadOnly _storeBox As New TextBox()
+    Private ReadOnly _labelBox As New TextBox()
+    Private ReadOnly _snapshotList As New ListView()
+    Private ReadOnly _diffList As New ListView()
+    Private ReadOnly _diffText As New TextBox()
+    Private ReadOnly _status As New Label()
+    Private _snapshots As New List(Of SnapshotInfo)()
+    Private _diffs As New List(Of DiffEntry)()
+
+    Public Sub New(Optional demoTarget As String = Nothing, Optional demoStore As String = Nothing)
+        Text = Edition.AppName & " (" & Edition.EditionName & ")"
+        Size = New Size(1100, 760)
+        MinimumSize = New Size(900, 620)
+        Font = New Font("Yu Gothic UI", 10)
+        StartPosition = FormStartPosition.CenterScreen
+
+        Dim top As New TableLayoutPanel With {.Dock = DockStyle.Top, .Height = 150, .ColumnCount = 4, .Padding = New Padding(10)}
+        top.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 130))
+        top.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
+        top.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 150))
+        top.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 150))
+
+        AddRow(top, 0, "対象フォルダ", _targetBox)
+        Dim obsButton As New Button With {.Text = "OBS設定を選ぶ", .Dock = DockStyle.Fill}
+        AddHandler obsButton.Click, Sub() _targetBox.Text = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "obs-studio")
+        top.Controls.Add(obsButton, 2, 0)
+        Dim browseTarget As New Button With {.Text = "参照...", .Dock = DockStyle.Fill}
+        AddHandler browseTarget.Click, Sub() BrowseInto(_targetBox)
+        top.Controls.Add(browseTarget, 3, 0)
+
+        AddRow(top, 1, "保存先フォルダ", _storeBox)
+        Dim browseStore As New Button With {.Text = "参照...", .Dock = DockStyle.Fill}
+        AddHandler browseStore.Click, Sub() BrowseInto(_storeBox)
+        top.Controls.Add(browseStore, 3, 1)
+
+        AddRow(top, 2, "ラベル(メモ)", _labelBox)
+        _labelBox.Text = "配信前"
+        Dim createButton As New Button With {.Text = "スナップショット保存", .Dock = DockStyle.Fill, .Height = 36}
+        AddHandler createButton.Click, AddressOf OnCreateSnapshot
+        top.Controls.Add(createButton, 2, 2)
+        Dim refreshButton As New Button With {.Text = "一覧を更新", .Dock = DockStyle.Fill}
+        AddHandler refreshButton.Click, Sub() RefreshSnapshots()
+        top.Controls.Add(refreshButton, 3, 2)
+
+        Dim note As New Label With {
+            .Text = "無料版: 手動保存+一覧+差分表示(テキスト差分、配信キー等は自動マスク)。複数プロファイル・自動保存・復元・レポートは有料版です。元フォルダは変更しません。",
+            .Dock = DockStyle.Fill, .AutoSize = False}
+        top.Controls.Add(note, 0, 3)
+        top.SetColumnSpan(note, 4)
+        For r = 0 To 3
+            top.RowStyles.Add(New RowStyle(SizeType.Absolute, If(r = 3, 42, 36)))
+        Next
+
+        Dim split As New SplitContainer With {.Dock = DockStyle.Fill, .Orientation = Orientation.Vertical, .SplitterDistance = 380}
+        _snapshotList.Dock = DockStyle.Fill
+        _snapshotList.View = View.Details
+        _snapshotList.FullRowSelect = True
+        _snapshotList.Columns.Add("保存日時 / ラベル", 360)
+        AddHandler _snapshotList.SelectedIndexChanged, Sub() ShowDiff()
+        split.Panel1.Controls.Add(_snapshotList)
+
+        Dim rightSplit As New SplitContainer With {.Dock = DockStyle.Fill, .Orientation = Orientation.Horizontal, .SplitterDistance = 260}
+        _diffList.Dock = DockStyle.Fill
+        _diffList.View = View.Details
+        _diffList.FullRowSelect = True
+        _diffList.Columns.Add("状態", 130)
+        _diffList.Columns.Add("ファイル(相対パス)", 420)
+        _diffList.Columns.Add("保存時", 90)
+        _diffList.Columns.Add("現在", 90)
+        AddHandler _diffList.SelectedIndexChanged, Sub() ShowTextDiff()
+        rightSplit.Panel1.Controls.Add(_diffList)
+        _diffText.Dock = DockStyle.Fill
+        _diffText.Multiline = True
+        _diffText.ReadOnly = True
+        _diffText.ScrollBars = ScrollBars.Both
+        _diffText.Font = New Font("Consolas", 9.5)
+        _diffText.Text = "スナップショットを選ぶと、現在の設定との差分を表示します。変更行を選ぶとテキスト差分(- 保存時 / + 現在)が出ます。"
+        rightSplit.Panel2.Controls.Add(_diffText)
+        split.Panel2.Controls.Add(rightSplit)
+
+        _status.Dock = DockStyle.Bottom
+        _status.Height = 28
+        _status.Text = "準備完了"
+
+        Controls.Add(split)
+        Controls.Add(top)
+        Controls.Add(_status)
+
+        _storeBox.Text = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "配信設定スナップショット")
+        If demoTarget IsNot Nothing Then _targetBox.Text = demoTarget
+        If demoStore IsNot Nothing Then _storeBox.Text = demoStore
+        AddHandler Shown, Sub()
+                              RefreshSnapshots()
+                              If _snapshotList.Items.Count > 0 Then
+                                  _snapshotList.Items(0).Selected = True
+                                  ShowDiff()
+                                  For Each item As ListViewItem In _diffList.Items
+                                      If item.Text = "変更" Then
+                                          item.Selected = True
+                                          ShowTextDiff()
+                                          Exit For
+                                      End If
+                                  Next
+                              End If
+                          End Sub
+    End Sub
+
+    Private Sub AddRow(panel As TableLayoutPanel, row As Integer, caption As String, box As TextBox)
+        panel.Controls.Add(New Label With {.Text = caption, .Dock = DockStyle.Fill, .TextAlign = ContentAlignment.MiddleLeft}, 0, row)
+        box.Dock = DockStyle.Fill
+        panel.Controls.Add(box, 1, row)
+    End Sub
+
+    Private Sub BrowseInto(box As TextBox)
+        Using dialog As New FolderBrowserDialog()
+            If Directory.Exists(box.Text) Then dialog.SelectedPath = box.Text
+            If dialog.ShowDialog(Me) = DialogResult.OK Then box.Text = dialog.SelectedPath
+        End Using
+    End Sub
+
+    Private Sub OnCreateSnapshot(sender As Object, e As EventArgs)
+        Try
+            Dim snap = SnapshotStore.CreateSnapshot(_targetBox.Text.Trim(), _storeBox.Text.Trim(), _labelBox.Text)
+            _status.Text = "保存しました: " & snap.DisplayName &
+                           If(snap.Manifest.Skipped.Count > 0, " (対象外 " & snap.Manifest.Skipped.Count.ToString() & "件)", "")
+            RefreshSnapshots()
+        Catch ex As Exception
+            MessageBox.Show(Me, ex.Message, "保存できませんでした", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+        End Try
+    End Sub
+
+    Private Sub RefreshSnapshots()
+        _snapshots = SnapshotStore.ListSnapshots(_storeBox.Text.Trim())
+        _snapshotList.Items.Clear()
+        For Each snap In _snapshots
+            _snapshotList.Items.Add(New ListViewItem(snap.DisplayName))
+        Next
+        _status.Text = "スナップショット " & _snapshots.Count.ToString() & "件"
+    End Sub
+
+    Private Function SelectedSnapshot() As SnapshotInfo
+        If _snapshotList.SelectedIndices.Count = 0 Then Return Nothing
+        Return _snapshots(_snapshotList.SelectedIndices(0))
+    End Function
+
+    Private Sub ShowDiff()
+        Dim snap = SelectedSnapshot()
+        _diffList.Items.Clear()
+        _diffs = New List(Of DiffEntry)()
+        If snap Is Nothing Then Return
+        If Not Directory.Exists(_targetBox.Text.Trim()) Then
+            _diffText.Text = "対象フォルダが見つかりません。対象フォルダを選んでください。"
+            Return
+        End If
+        _diffs = DiffEngine.Compare(snap, _targetBox.Text.Trim())
+        For Each diff In _diffs
+            Dim item As New ListViewItem(diff.KindText)
+            item.SubItems.Add(diff.RelativePath)
+            item.SubItems.Add(If(diff.SnapshotSize < 0, "-", diff.SnapshotSize.ToString("#,##0")))
+            item.SubItems.Add(If(diff.CurrentSize < 0, "-", diff.CurrentSize.ToString("#,##0")))
+            Select Case diff.Kind
+                Case DiffKind.Changed : item.BackColor = Color.FromArgb(255, 243, 205)
+                Case DiffKind.AddedInCurrent : item.BackColor = Color.FromArgb(212, 237, 218)
+                Case DiffKind.OnlyInSnapshot : item.BackColor = Color.FromArgb(248, 215, 218)
+            End Select
+            _diffList.Items.Add(item)
+        Next
+        Dim changed = _diffs.Where(Function(d) d.Kind <> DiffKind.Same).Count()
+        _status.Text = snap.DisplayName & " / 差分 " & changed.ToString() & "件"
+    End Sub
+
+    Private Sub ShowTextDiff()
+        Dim snap = SelectedSnapshot()
+        If snap Is Nothing OrElse _diffList.SelectedIndices.Count = 0 Then Return
+        Dim diff = _diffs(_diffList.SelectedIndices(0))
+        If Not SnapshotStore.IsTextFile(diff.RelativePath) Then
+            _diffText.Text = diff.RelativePath & " はテキスト形式ではないため、サイズとハッシュの差分だけ表示します。" & vbLf &
+                             "状態: " & diff.KindText
+            Return
+        End If
+        _diffText.Text = "--- 保存時 / +++ 現在  " & diff.RelativePath & vbLf &
+                         DiffEngine.TextDiff(SnapshotStore.SnapshotFilePath(snap, diff.RelativePath),
+                                             Path.Combine(_targetBox.Text.Trim(), diff.RelativePath))
+    End Sub
+End Class

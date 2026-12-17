@@ -1,0 +1,175 @@
+Imports System.Collections.Generic
+Imports System.IO
+Imports System.Security.Cryptography
+Imports System.Text.Json
+
+''' <summary>
+''' 設定フォルダを日付付きで丸ごとコピー保存する(スナップショット)。
+''' 保存先: 保存ルート\yyyyMMdd-HHmmss_ラベル\manifest.json + files\相対パス
+''' 元フォルダは一切変更しない。キャッシュフォルダと .log は対象外。
+''' </summary>
+Public Module SnapshotStore
+    Private ReadOnly ExcludedDirNames As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
+        "cache", "Cache", "GPUCache", "Code Cache", "logs", "log", "crashes", "updates"
+    }
+    Private ReadOnly TextExtensions As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
+        ".json", ".ini", ".cfg", ".config", ".txt", ".xml", ".yaml", ".yml", ".toml", ".properties", ".conf", ".lua", ".css", ".html", ".md", ".csv", ".reg", ".inf", ".bat", ".ps1", ".vdf", ".acf", ".sav.txt"
+    }
+
+    Public Function IsTextFile(filePath As String) As Boolean
+        Return TextExtensions.Contains(Path.GetExtension(filePath))
+    End Function
+
+    Public Function ComputeSha256(filePath As String) As String
+        Using stream = File.OpenRead(filePath)
+            Using sha = SHA256.Create()
+                Return Convert.ToHexString(sha.ComputeHash(stream)).ToLowerInvariant()
+            End Using
+        End Using
+    End Function
+
+    ''' <summary>対象フォルダを走査して相対パス一覧を返す(除外ルール適用済み)。</summary>
+    Public Function EnumerateTargetFiles(targetDir As String, Optional skipped As List(Of String) = Nothing) As List(Of String)
+        Dim result As New List(Of String)()
+        If Not Directory.Exists(targetDir) Then Return result
+        Dim stack As New Stack(Of String)()
+        stack.Push(targetDir)
+        While stack.Count > 0
+            Dim dir = stack.Pop()
+            Try
+                For Each subDir In Directory.GetDirectories(dir)
+                    Dim name = Path.GetFileName(subDir)
+                    If ExcludedDirNames.Contains(name) Then
+                        If skipped IsNot Nothing Then skipped.Add(Relative(targetDir, subDir) & "\ (キャッシュ/ログのため対象外)")
+                    Else
+                        stack.Push(subDir)
+                    End If
+                Next
+                For Each filePath In Directory.GetFiles(dir)
+                    If Path.GetExtension(filePath).Equals(".log", StringComparison.OrdinalIgnoreCase) Then
+                        If skipped IsNot Nothing Then skipped.Add(Relative(targetDir, filePath) & " (ログのため対象外)")
+                    Else
+                        result.Add(filePath)
+                    End If
+                Next
+            Catch ex As Exception
+                If skipped IsNot Nothing Then skipped.Add(Relative(targetDir, dir) & " (読み取り不可: " & ex.GetType().Name & ")")
+            End Try
+        End While
+        result.Sort(StringComparer.OrdinalIgnoreCase)
+        Return result
+    End Function
+
+    Public Function Relative(baseDir As String, fullPath As String) As String
+        Return Path.GetRelativePath(Path.GetFullPath(baseDir), Path.GetFullPath(fullPath))
+    End Function
+
+    Public Function SanitizeLabel(label As String) As String
+        If String.IsNullOrWhiteSpace(label) Then Return "snapshot"
+        Dim invalid = Path.GetInvalidFileNameChars()
+        Dim chars = label.Trim().Select(Function(c) If(invalid.Contains(c) OrElse c = " "c, "_"c, c)).ToArray()
+        Dim cleaned = New String(chars)
+        If cleaned.Length > 40 Then cleaned = cleaned.Substring(0, 40)
+        Return If(cleaned = "", "snapshot", cleaned)
+    End Function
+
+    ''' <summary>スナップショットを作成する。元フォルダは変更しない。</summary>
+    Public Function CreateSnapshot(targetDir As String, storeRoot As String, label As String) As SnapshotInfo
+        If Not Directory.Exists(targetDir) Then
+            Throw New DirectoryNotFoundException("対象フォルダが見つかりません: " & targetDir)
+        End If
+        Directory.CreateDirectory(storeRoot)
+        Dim now = DateTime.Now
+        Dim baseName = now.ToString("yyyyMMdd-HHmmss") & "_" & SanitizeLabel(label)
+        Dim folder = Path.Combine(storeRoot, baseName)
+        Dim suffix = 1
+        While Directory.Exists(folder)
+            suffix += 1
+            folder = Path.Combine(storeRoot, baseName & "-" & suffix.ToString())
+        End While
+        Dim filesRoot = Path.Combine(folder, "files")
+        Directory.CreateDirectory(filesRoot)
+
+        Dim manifest As New SnapshotManifest With {
+            .Label = If(String.IsNullOrWhiteSpace(label), "snapshot", label.Trim()),
+            .CreatedAt = now.ToString("yyyy-MM-dd HH:mm:ss"),
+            .TargetName = New DirectoryInfo(targetDir).Name
+        }
+        Dim skipped As New List(Of String)()
+        For Each filePath In EnumerateTargetFiles(targetDir, skipped)
+            Dim rel = Relative(targetDir, filePath)
+            Try
+                Dim dest = Path.Combine(filesRoot, rel)
+                Directory.CreateDirectory(Path.GetDirectoryName(dest))
+                File.Copy(filePath, dest, False)
+                Dim info As New FileInfo(dest)
+                manifest.Files.Add(New SnapshotFileEntry With {
+                    .RelativePath = rel,
+                    .Size = info.Length,
+                    .Sha256 = ComputeSha256(dest),
+                    .LastWriteTimeUtc = File.GetLastWriteTimeUtc(filePath).ToString("o")
+                })
+            Catch ex As Exception
+                skipped.Add(rel & " (コピー不可: " & ex.GetType().Name & ")")
+            End Try
+        Next
+        manifest.Skipped = skipped
+        Dim json = JsonSerializer.Serialize(manifest, New JsonSerializerOptions With {.WriteIndented = True})
+        File.WriteAllText(Path.Combine(folder, "manifest.json"), json, New Text.UTF8Encoding(False))
+        Return New SnapshotInfo With {.FolderPath = folder, .Manifest = manifest}
+    End Function
+
+    Public Function LoadSnapshot(folder As String) As SnapshotInfo
+        Dim manifestPath = Path.Combine(folder, "manifest.json")
+        If Not File.Exists(manifestPath) Then Return Nothing
+        Dim manifest = JsonSerializer.Deserialize(Of SnapshotManifest)(File.ReadAllText(manifestPath, Text.Encoding.UTF8))
+        If manifest Is Nothing Then Return Nothing
+        Return New SnapshotInfo With {.FolderPath = folder, .Manifest = manifest}
+    End Function
+
+    Public Function ListSnapshots(storeRoot As String) As List(Of SnapshotInfo)
+        Dim result As New List(Of SnapshotInfo)()
+        If Not Directory.Exists(storeRoot) Then Return result
+        For Each dirPath In Directory.GetDirectories(storeRoot)
+            Dim snap = LoadSnapshot(dirPath)
+            If snap IsNot Nothing Then result.Add(snap)
+        Next
+        result.Sort(Function(a, b) String.Compare(b.FolderPath, a.FolderPath, StringComparison.OrdinalIgnoreCase))
+        Return result
+    End Function
+
+    Public Function SnapshotFilePath(snapshot As SnapshotInfo, relativePath As String) As String
+        Return Path.Combine(snapshot.FolderPath, "files", relativePath)
+    End Function
+
+    ''' <summary>現在の対象フォルダのファイル一覧(相対パス -> ハッシュ/サイズ)。</summary>
+    Public Function ScanCurrent(targetDir As String) As Dictionary(Of String, SnapshotFileEntry)
+        Dim map As New Dictionary(Of String, SnapshotFileEntry)(StringComparer.OrdinalIgnoreCase)
+        For Each filePath In EnumerateTargetFiles(targetDir)
+            Dim rel = Relative(targetDir, filePath)
+            Try
+                map(rel) = New SnapshotFileEntry With {
+                    .RelativePath = rel,
+                    .Size = New FileInfo(filePath).Length,
+                    .Sha256 = ComputeSha256(filePath)
+                }
+            Catch
+                map(rel) = New SnapshotFileEntry With {.RelativePath = rel, .Size = -1, .Sha256 = ""}
+            End Try
+        Next
+        Return map
+    End Function
+
+    Public Function ReadTextSafe(filePath As String) As String
+        Dim bytes = File.ReadAllBytes(filePath)
+        ' UTF-8 BOM / Shift_JIS の簡易判定
+        If bytes.Length >= 3 AndAlso bytes(0) = &HEF AndAlso bytes(1) = &HBB AndAlso bytes(2) = &HBF Then
+            Return Text.Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3)
+        End If
+        Try
+            Return New Text.UTF8Encoding(False, True).GetString(bytes)
+        Catch
+            Return Text.Encoding.GetEncoding(932).GetString(bytes)
+        End Try
+    End Function
+End Module
