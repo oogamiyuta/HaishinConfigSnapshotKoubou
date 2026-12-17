@@ -15,6 +15,8 @@ Public Class MainForm
     Private ReadOnly _status As New Label()
     Private _snapshots As New List(Of SnapshotInfo)()
     Private _diffs As New List(Of DiffEntry)()
+    Private _mainSplit As SplitContainer
+    Private _rightSplit As SplitContainer
 
     Public Sub New(Optional demoTarget As String = Nothing, Optional demoStore As String = Nothing)
         Text = Edition.AppName & " (" & Edition.EditionName & ")"
@@ -61,15 +63,15 @@ Public Class MainForm
             top.RowStyles.Add(New RowStyle(SizeType.Absolute, If(r = 3, 42, 36)))
         Next
 
-        Dim split As New SplitContainer With {.Dock = DockStyle.Fill, .Orientation = Orientation.Vertical, .SplitterDistance = 380}
+        _mainSplit = New SplitContainer With {.Dock = DockStyle.Fill, .Orientation = Orientation.Vertical, .SplitterDistance = 380}
         _snapshotList.Dock = DockStyle.Fill
         _snapshotList.View = View.Details
         _snapshotList.FullRowSelect = True
         _snapshotList.Columns.Add("保存日時 / ラベル", 360)
         AddHandler _snapshotList.SelectedIndexChanged, Sub() ShowDiff()
-        split.Panel1.Controls.Add(_snapshotList)
+        _mainSplit.Panel1.Controls.Add(_snapshotList)
 
-        Dim rightSplit As New SplitContainer With {.Dock = DockStyle.Fill, .Orientation = Orientation.Horizontal, .SplitterDistance = 260}
+        _rightSplit = New SplitContainer With {.Dock = DockStyle.Fill, .Orientation = Orientation.Horizontal, .SplitterDistance = 260}
         _diffList.Dock = DockStyle.Fill
         _diffList.View = View.Details
         _diffList.FullRowSelect = True
@@ -78,21 +80,21 @@ Public Class MainForm
         _diffList.Columns.Add("保存時", 90)
         _diffList.Columns.Add("現在", 90)
         AddHandler _diffList.SelectedIndexChanged, Sub() ShowTextDiff()
-        rightSplit.Panel1.Controls.Add(_diffList)
+        _rightSplit.Panel1.Controls.Add(_diffList)
         _diffText.Dock = DockStyle.Fill
         _diffText.Multiline = True
         _diffText.ReadOnly = True
         _diffText.ScrollBars = ScrollBars.Both
         _diffText.Font = New Font("Consolas", 9.5)
         _diffText.Text = "スナップショットを選ぶと、現在の設定との差分を表示します。変更行を選ぶとテキスト差分(- 保存時 / + 現在)が出ます。"
-        rightSplit.Panel2.Controls.Add(_diffText)
-        split.Panel2.Controls.Add(rightSplit)
+        _rightSplit.Panel2.Controls.Add(_diffText)
+        _mainSplit.Panel2.Controls.Add(_rightSplit)
 
         _status.Dock = DockStyle.Bottom
         _status.Height = 28
         _status.Text = "準備完了"
 
-        Controls.Add(split)
+        Controls.Add(_mainSplit)
         Controls.Add(top)
         Controls.Add(_status)
 
@@ -101,6 +103,8 @@ Public Class MainForm
         If demoTarget IsNot Nothing Then _targetBox.Text = demoTarget
         If demoStore IsNot Nothing Then _storeBox.Text = demoStore
         AddHandler Shown, Sub()
+                              _mainSplit.SplitterDistance = CInt(ClientSize.Width * 0.36)
+                              _rightSplit.SplitterDistance = CInt(_rightSplit.Height * 0.55)
                               RefreshSnapshots()
                               If _snapshotList.Items.Count > 0 Then
                                   _snapshotList.Items(0).Selected = True
@@ -191,6 +195,6 @@ Public Class MainForm
         End If
         _diffText.Text = "--- 保存時 / +++ 現在  " & diff.RelativePath & vbLf &
                          DiffEngine.TextDiff(SnapshotStore.SnapshotFilePath(snap, diff.RelativePath),
-                                             Path.Combine(_targetBox.Text.Trim(), diff.RelativePath))
+                                             Path.Combine(_targetBox.Text.Trim(), diff.RelativePath)).Replace(vbLf, vbCrLf)
     End Sub
 End Class
