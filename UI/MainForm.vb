@@ -193,7 +193,7 @@ Public Class MainForm
                              "状態: " & diff.KindText
             Return
         End If
-        _diffText.Text = "--- 保存時 / +++ 現在  " & diff.RelativePath & vbLf &
+        _diffText.Text = "--- 保存時 / +++ 現在  " & diff.RelativePath & vbCrLf &
                          DiffEngine.TextDiff(SnapshotStore.SnapshotFilePath(snap, diff.RelativePath),
                                              Path.Combine(_targetBox.Text.Trim(), diff.RelativePath)).Replace(vbLf, vbCrLf)
     End Sub
