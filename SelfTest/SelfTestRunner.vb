@@ -1,5 +1,6 @@
 Imports System.Collections.Generic
 Imports System.IO
+Imports System.IO.Compression
 
 ''' <summary>ダミーフォルダだけで保存・一覧・差分・マスクを検証する。実設定には触れない。</summary>
 Public Module SelfTestRunner
@@ -111,6 +112,70 @@ Public Module SelfTestRunner
             Directory.CreateDirectory(brokenDir)
             File.WriteAllText(Path.Combine(brokenDir, "manifest.json"), "{broken", New Text.UTF8Encoding(False))
             Check("壊れたmanifestがあっても一覧が読める", SnapshotStore.ListSnapshots(store).Count >= 3)
+
+            ' ---- ZIP書き出し/取り込みプレビュー ----
+            Dim zipPath = Path.Combine(root, "export.zip")
+            Dim exported = SnapshotArchive.ExportSnapshot(baseline, zipPath)
+            Check("ZIP書き出し", File.Exists(zipPath))
+            Check("ZIPマニフェストに保存日時とファイル一覧", exported.CreatedAt = baseline.Manifest.CreatedAt AndAlso exported.Files.Count = baseline.Manifest.Files.Count)
+            Check("ZIPマニフェストに全ファイルのSHA-256", exported.Files.All(Function(f) f.Sha256.Length = 64))
+            Using zip = ZipFile.OpenRead(zipPath)
+                Check("ZIP内にarchive-manifest.json", zip.GetEntry("archive-manifest.json") IsNot Nothing)
+                Check("ZIP内に実ファイル", zip.GetEntry("files/global.ini") IsNot Nothing AndAlso zip.GetEntry("files/basic/profiles/配信プロファイル.json") IsNot Nothing)
+            End Using
+            Dim readBack = SnapshotArchive.ReadArchiveManifest(zipPath)
+            Check("ZIPマニフェスト読み戻し", readBack.Label = baseline.Manifest.Label AndAlso readBack.Files.Count = exported.Files.Count)
+
+            ' プレビュー: 空の取り込み先では全件新規、かつプレビューは一切書き込まない
+            Dim importTarget = Path.Combine(root, "import-target")
+            Directory.CreateDirectory(importTarget)
+            Dim previewNew = SnapshotArchive.BuildImportPreview(zipPath, importTarget)
+            Check("プレビュー全件新規", previewNew.NewCount = exported.Files.Count AndAlso previewNew.ConflictCount = 0 AndAlso previewNew.CorruptCount = 0)
+            Check("プレビューは書き込まない", Directory.GetFiles(importTarget, "*", SearchOption.AllDirectories).Length = 0)
+
+            ' 競合を作ってプレビュー: 競合として出て、プレビュー後も対象は変わらない
+            File.WriteAllText(Path.Combine(importTarget, "global.ini"), "CONFLICT-CONTENT", New Text.UTF8Encoding(False))
+            Dim previewConflict = SnapshotArchive.BuildImportPreview(zipPath, importTarget)
+            Check("プレビューで競合検出", previewConflict.ConflictCount = 1 AndAlso
+                  previewConflict.Items.Single(Function(i) i.RelativePath = "global.ini").Status = SnapshotArchive.ImportItemStatus.Conflict)
+            Check("プレビュー後も競合ファイル不変更", File.ReadAllText(Path.Combine(importTarget, "global.ini")) = "CONFLICT-CONTENT")
+
+            ' 上書きなし取り込み: 競合は飛ばし、他は書き込む(黙って上書きしない)
+            Dim appliedNoOverwrite = SnapshotArchive.ApplyImport(previewConflict, False)
+            Check("上書きなし取り込みで競合を省略", appliedNoOverwrite.SkippedConflicts = 1 AndAlso appliedNoOverwrite.Written = exported.Files.Count - 1)
+            Check("競合ファイルは上書きされていない", File.ReadAllText(Path.Combine(importTarget, "global.ini")) = "CONFLICT-CONTENT")
+            Check("新規ファイルは取り込まれた", SnapshotStore.ComputeSha256(Path.Combine(importTarget, "new-game.ini")) =
+                  exported.Files.Single(Function(f) f.RelativePath = "new-game.ini").Sha256)
+
+            ' 上書きあり取り込み(明示指定): 競合がZIPの内容になる
+            Dim previewAgain = SnapshotArchive.BuildImportPreview(zipPath, importTarget)
+            Check("再プレビューで同一+競合", previewAgain.SameCount = exported.Files.Count - 1 AndAlso previewAgain.ConflictCount = 1)
+            Dim appliedOverwrite = SnapshotArchive.ApplyImport(previewAgain, True)
+            Check("上書きあり取り込みで競合を書き込み", appliedOverwrite.Written = 1)
+            Check("上書き後はハッシュ一致", SnapshotStore.ComputeSha256(Path.Combine(importTarget, "global.ini")) =
+                  exported.Files.Single(Function(f) f.RelativePath = "global.ini").Sha256)
+
+            ' 破損ZIP: 実データを書き換えるとプレビューで破損になり、取り込みは中止される
+            Dim corruptZip = Path.Combine(root, "corrupt.zip")
+            File.Copy(zipPath, corruptZip)
+            Using zip = ZipFile.Open(corruptZip, ZipArchiveMode.Update)
+                Dim entry = zip.GetEntry("files/global.ini")
+                entry.Delete()
+                Dim replaced = zip.CreateEntry("files/global.ini")
+                Using s = replaced.Open()
+                    Dim bytes = New Text.UTF8Encoding(False).GetBytes("tampered")
+                    s.Write(bytes, 0, bytes.Length)
+                End Using
+            End Using
+            Dim previewCorrupt = SnapshotArchive.BuildImportPreview(corruptZip, importTarget)
+            Check("破損ZIPをプレビューで検出", previewCorrupt.CorruptCount >= 1)
+            Dim corruptThrew = False
+            Try
+                SnapshotArchive.ApplyImport(previewCorrupt, True)
+            Catch ex As InvalidDataException
+                corruptThrew = True
+            End Try
+            Check("破損ZIPの取り込みは中止", corruptThrew)
 
             ' 存在しない対象は例外
             Dim threw = False

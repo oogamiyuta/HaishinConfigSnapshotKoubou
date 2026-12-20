@@ -27,7 +27,7 @@ Public Class MainForm
         Font = New Font("Yu Gothic UI", 10)
         StartPosition = FormStartPosition.CenterScreen
 
-        Dim top As New TableLayoutPanel With {.Dock = DockStyle.Top, .Height = 186, .ColumnCount = 4, .Padding = New Padding(10)}
+        Dim top As New TableLayoutPanel With {.Dock = DockStyle.Top, .Height = 222, .ColumnCount = 4, .Padding = New Padding(10)}
         top.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 130))
         top.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
         top.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 150))
@@ -69,7 +69,19 @@ Public Class MainForm
             .Dock = DockStyle.Fill, .AutoSize = False}
         top.Controls.Add(note, 0, 4)
         top.SetColumnSpan(note, 4)
-        For r = 0 To 4
+
+        Dim archiveNote As New Label With {
+            .Text = "ZIP受け渡し: 選択中のスナップショットをZIPで書き出し / ZIPを取り込む(取り込み前に内容と競合を必ずプレビュー表示し、黙って上書きしません)",
+            .Dock = DockStyle.Fill, .AutoSize = False}
+        top.Controls.Add(archiveNote, 0, 5)
+        top.SetColumnSpan(archiveNote, 2)
+        Dim exportButton As New Button With {.Text = "ZIPで書き出す", .Dock = DockStyle.Fill}
+        AddHandler exportButton.Click, AddressOf OnExportZip
+        top.Controls.Add(exportButton, 2, 5)
+        Dim importButton As New Button With {.Text = "ZIPを取り込む...", .Dock = DockStyle.Fill}
+        AddHandler importButton.Click, AddressOf OnImportZip
+        top.Controls.Add(importButton, 3, 5)
+        For r = 0 To 5
             top.RowStyles.Add(New RowStyle(SizeType.Absolute, If(r = 4, 42, 36)))
         Next
 
@@ -171,6 +183,61 @@ Public Class MainForm
         Catch ex As Exception
             MessageBox.Show(Me, ex.Message, "反映できませんでした", MessageBoxButtons.OK, MessageBoxIcon.Warning)
         End Try
+    End Sub
+
+    Private Sub OnExportZip(sender As Object, e As EventArgs)
+        Dim snap = SelectedSnapshot()
+        If snap Is Nothing Then
+            MessageBox.Show(Me, "書き出すスナップショットを選んでください。", "ZIP書き出し",
+                            MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Return
+        End If
+        Using dialog As New SaveFileDialog()
+            dialog.Filter = "ZIPファイル (*.zip)|*.zip"
+            dialog.FileName = SnapshotStore.SanitizeLabel(snap.Manifest.Label) & "_" &
+                              snap.Manifest.CreatedAt.Replace(":", "").Replace(" ", "_").Replace("-", "") & ".zip"
+            If dialog.ShowDialog(Me) <> DialogResult.OK Then Return
+            Try
+                Dim manifest = SnapshotArchive.ExportSnapshot(snap, dialog.FileName)
+                _status.Text = "ZIPに書き出しました: " & dialog.FileName & " (" & manifest.Files.Count.ToString() & "ファイル)"
+            Catch ex As Exception
+                MessageBox.Show(Me, ex.Message, "書き出せませんでした", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+            End Try
+        End Using
+    End Sub
+
+    Private Sub OnImportZip(sender As Object, e As EventArgs)
+        Dim targetDir = _targetBox.Text.Trim()
+        If String.IsNullOrWhiteSpace(targetDir) Then
+            MessageBox.Show(Me, "取り込み先の対象フォルダを先に入力してください。", "ZIP取り込み",
+                            MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Return
+        End If
+        Using dialog As New OpenFileDialog()
+            dialog.Filter = "ZIPファイル (*.zip)|*.zip"
+            If dialog.ShowDialog(Me) <> DialogResult.OK Then Return
+            Try
+                ' まずプレビューだけ作る(この時点では対象フォルダへ一切書き込まない)
+                Dim preview = SnapshotArchive.BuildImportPreview(dialog.FileName, targetDir)
+                Using form As New ImportPreviewForm(preview)
+                    If form.ShowDialog(Me) <> DialogResult.OK Then
+                        _status.Text = "ZIP取り込みをやめました(対象フォルダは変更していません)"
+                        Return
+                    End If
+                    If form.OverwriteConflicts AndAlso Directory.Exists(targetDir) Then
+                        ' 上書き前に現在の状態をスナップショット保存して戻せるようにする
+                        SnapshotStore.CreateSnapshot(targetDir, _storeBox.Text.Trim(), "ZIP取り込み前バックアップ")
+                    End If
+                    Dim result = SnapshotArchive.ApplyImport(preview, form.OverwriteConflicts)
+                    _status.Text = "ZIPを取り込みました: 書き込み " & result.Written.ToString() & "件 / 同一で省略 " &
+                                   result.SkippedSame.ToString() & "件 / 競合を省略 " & result.SkippedConflicts.ToString() & "件"
+                    RefreshSnapshots()
+                    ShowDiff()
+                End Using
+            Catch ex As Exception
+                MessageBox.Show(Me, ex.Message, "取り込めませんでした", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+            End Try
+        End Using
     End Sub
 
     Private Sub RefreshSnapshots()
