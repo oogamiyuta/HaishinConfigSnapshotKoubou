@@ -74,7 +74,9 @@ Public Module SnapshotStore
     End Function
 
     ''' <summary>スナップショットを作成する。元フォルダは変更しない。</summary>
-    Public Function CreateSnapshot(targetDir As String, storeRoot As String, label As String) As SnapshotInfo
+    Public Function CreateSnapshot(targetDir As String, storeRoot As String, label As String,
+                                   Optional isBaseline As Boolean = False,
+                                   Optional memo As String = "") As SnapshotInfo
         If Not Directory.Exists(targetDir) Then
             Throw New DirectoryNotFoundException("対象フォルダが見つかりません: " & targetDir)
         End If
@@ -93,7 +95,9 @@ Public Module SnapshotStore
         Dim manifest As New SnapshotManifest With {
             .Label = If(String.IsNullOrWhiteSpace(label), "snapshot", label.Trim()),
             .CreatedAt = now.ToString("yyyy-MM-dd HH:mm:ss"),
-            .TargetName = New DirectoryInfo(targetDir).Name
+            .TargetName = New DirectoryInfo(targetDir).Name,
+            .IsBaseline = isBaseline,
+            .Memo = If(memo, "").Trim()
         }
         Dim skipped As New List(Of String)()
         For Each filePath In EnumerateTargetFiles(targetDir, skipped)
@@ -114,9 +118,29 @@ Public Module SnapshotStore
             End Try
         Next
         manifest.Skipped = skipped
-        Dim json = JsonSerializer.Serialize(manifest, New JsonSerializerOptions With {.WriteIndented = True})
-        File.WriteAllText(Path.Combine(folder, "manifest.json"), json, New Text.UTF8Encoding(False))
+        SaveManifest(folder, manifest)
         Return New SnapshotInfo With {.FolderPath = folder, .Manifest = manifest}
+    End Function
+
+    ''' <summary>manifest.json を書き直す(基準マーク・メモ更新用)。</summary>
+    Public Sub SaveManifest(folder As String, manifest As SnapshotManifest)
+        Dim json = JsonSerializer.Serialize(manifest, New JsonSerializerOptions With {.WriteIndented = True})
+        Dim manifestPath = Path.Combine(folder, "manifest.json")
+        Dim tempPath = manifestPath & ".tmp"
+        File.WriteAllText(tempPath, json, New Text.UTF8Encoding(False))
+        File.Move(tempPath, manifestPath, True)
+    End Sub
+
+    ''' <summary>
+    ''' 既存スナップショットへ基準マークとメモ(配信名や日付など)を付け直して保存する。
+    ''' 設定ファイル本体には触れない。
+    ''' </summary>
+    Public Function SetBaselineAndMemo(snapshot As SnapshotInfo, isBaseline As Boolean, memo As String) As SnapshotInfo
+        If snapshot Is Nothing Then Throw New ArgumentNullException(NameOf(snapshot))
+        snapshot.Manifest.IsBaseline = isBaseline
+        snapshot.Manifest.Memo = If(memo, "").Trim()
+        SaveManifest(snapshot.FolderPath, snapshot.Manifest)
+        Return snapshot
     End Function
 
     Public Function LoadSnapshot(folder As String) As SnapshotInfo
@@ -131,8 +155,12 @@ Public Module SnapshotStore
         Dim result As New List(Of SnapshotInfo)()
         If Not Directory.Exists(storeRoot) Then Return result
         For Each dirPath In Directory.GetDirectories(storeRoot)
-            Dim snap = LoadSnapshot(dirPath)
-            If snap IsNot Nothing Then result.Add(snap)
+            Try
+                Dim snap = LoadSnapshot(dirPath)
+                If snap IsNot Nothing Then result.Add(snap)
+            Catch
+                ' 壊れたmanifestのフォルダは一覧から除く(他が読めなくならないように)
+            End Try
         Next
         result.Sort(Function(a, b) String.Compare(b.FolderPath, a.FolderPath, StringComparison.OrdinalIgnoreCase))
         Return result

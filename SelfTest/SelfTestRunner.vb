@@ -78,6 +78,40 @@ Public Module SelfTestRunner
             Dim diffs2 = DiffEngine.Compare(snap2, target)
             Check("保存直後は差分なし", diffs2.All(Function(d) d.Kind = DiffKind.Same))
 
+            ' 基準マーク+メモ(作成時に付ける)
+            Dim baseline = SnapshotStore.CreateSnapshot(target, store, "正常配信", True, "メイン配信 2026-12-20")
+            Check("基準マーク付きで作成", baseline.Manifest.IsBaseline)
+            Check("基準メモ付きで作成", baseline.Manifest.Memo = "メイン配信 2026-12-20")
+            Dim reloaded = SnapshotStore.LoadSnapshot(baseline.FolderPath)
+            Check("基準マークが再読み込みで残る", reloaded IsNot Nothing AndAlso reloaded.Manifest.IsBaseline)
+            Check("基準メモが再読み込みで残る", reloaded.Manifest.Memo = "メイン配信 2026-12-20")
+            Check("一覧表示に基準マークとメモ", reloaded.DisplayName.Contains("[基準]") AndAlso reloaded.DisplayName.Contains("メイン配信 2026-12-20"))
+
+            ' 既存スナップショットへ付け直し/解除
+            SnapshotStore.SetBaselineAndMemo(snap, True, "後付け基準 2026-12-19")
+            Dim snapReloaded = SnapshotStore.LoadSnapshot(snap.FolderPath)
+            Check("既存へ基準マーク後付け", snapReloaded.Manifest.IsBaseline AndAlso snapReloaded.Manifest.Memo = "後付け基準 2026-12-19")
+            SnapshotStore.SetBaselineAndMemo(snap, False, "")
+            Dim snapCleared = SnapshotStore.LoadSnapshot(snap.FolderPath)
+            Check("基準マーク解除とメモ消去", Not snapCleared.Manifest.IsBaseline AndAlso snapCleared.Manifest.Memo = "")
+            Check("通常表示に基準マークなし", Not snapCleared.DisplayName.Contains("[基準]"))
+
+            ' 旧形式manifest(基準項目なし)も読める
+            Dim legacyDir = Path.Combine(store, "legacy-snapshot")
+            Directory.CreateDirectory(Path.Combine(legacyDir, "files"))
+            File.WriteAllText(Path.Combine(legacyDir, "manifest.json"),
+                              "{""Label"":""旧形式"",""CreatedAt"":""2026-12-01 00:00:00"",""TargetName"":""obs"",""Files"":[],""Skipped"":[]}",
+                              New Text.UTF8Encoding(False))
+            Dim legacy = SnapshotStore.LoadSnapshot(legacyDir)
+            Check("旧形式manifest互換", legacy IsNot Nothing AndAlso Not legacy.Manifest.IsBaseline AndAlso legacy.Manifest.Memo = "")
+
+            Check("manifest保存後に一時ファイルが残らない",
+                  Not File.Exists(Path.Combine(baseline.FolderPath, "manifest.json.tmp")))
+            Dim brokenDir = Path.Combine(store, "broken-snapshot")
+            Directory.CreateDirectory(brokenDir)
+            File.WriteAllText(Path.Combine(brokenDir, "manifest.json"), "{broken", New Text.UTF8Encoding(False))
+            Check("壊れたmanifestがあっても一覧が読める", SnapshotStore.ListSnapshots(store).Count >= 3)
+
             ' 存在しない対象は例外
             Dim threw = False
             Try

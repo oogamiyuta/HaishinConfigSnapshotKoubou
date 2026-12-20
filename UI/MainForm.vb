@@ -9,6 +9,8 @@ Public Class MainForm
     Private ReadOnly _targetBox As New TextBox()
     Private ReadOnly _storeBox As New TextBox()
     Private ReadOnly _labelBox As New TextBox()
+    Private ReadOnly _memoBox As New TextBox()
+    Private ReadOnly _baselineCheck As New CheckBox()
     Private ReadOnly _snapshotList As New ListView()
     Private ReadOnly _diffList As New ListView()
     Private ReadOnly _diffText As New TextBox()
@@ -25,7 +27,7 @@ Public Class MainForm
         Font = New Font("Yu Gothic UI", 10)
         StartPosition = FormStartPosition.CenterScreen
 
-        Dim top As New TableLayoutPanel With {.Dock = DockStyle.Top, .Height = 150, .ColumnCount = 4, .Padding = New Padding(10)}
+        Dim top As New TableLayoutPanel With {.Dock = DockStyle.Top, .Height = 186, .ColumnCount = 4, .Padding = New Padding(10)}
         top.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 130))
         top.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
         top.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 150))
@@ -54,13 +56,21 @@ Public Class MainForm
         AddHandler refreshButton.Click, Sub() RefreshSnapshots()
         top.Controls.Add(refreshButton, 3, 2)
 
+        AddRow(top, 3, "基準メモ", _memoBox)
+        _baselineCheck.Text = "基準にする"
+        _baselineCheck.Dock = DockStyle.Fill
+        top.Controls.Add(_baselineCheck, 2, 3)
+        Dim baselineButton As New Button With {.Text = "選択中へ基準/メモ反映", .Dock = DockStyle.Fill}
+        AddHandler baselineButton.Click, AddressOf OnApplyBaseline
+        top.Controls.Add(baselineButton, 3, 3)
+
         Dim note As New Label With {
-            .Text = "無料版: 手動保存+一覧+差分表示(テキスト差分、配信キー等は自動マスク)。複数プロファイル・自動保存・復元・レポートは有料版です。元フォルダは変更しません。",
+            .Text = "無料版: 手動保存+一覧+差分表示(テキスト差分、配信キー等は自動マスク)+基準マーク/メモ。複数プロファイル・自動保存・選択復元・レポートは有料版です。元フォルダは変更しません。",
             .Dock = DockStyle.Fill, .AutoSize = False}
-        top.Controls.Add(note, 0, 3)
+        top.Controls.Add(note, 0, 4)
         top.SetColumnSpan(note, 4)
-        For r = 0 To 3
-            top.RowStyles.Add(New RowStyle(SizeType.Absolute, If(r = 3, 42, 36)))
+        For r = 0 To 4
+            top.RowStyles.Add(New RowStyle(SizeType.Absolute, If(r = 4, 42, 36)))
         Next
 
         _mainSplit = New SplitContainer With {.Dock = DockStyle.Fill, .Orientation = Orientation.Vertical, .SplitterDistance = 380}
@@ -135,12 +145,31 @@ Public Class MainForm
 
     Private Sub OnCreateSnapshot(sender As Object, e As EventArgs)
         Try
-            Dim snap = SnapshotStore.CreateSnapshot(_targetBox.Text.Trim(), _storeBox.Text.Trim(), _labelBox.Text)
+            Dim snap = SnapshotStore.CreateSnapshot(_targetBox.Text.Trim(), _storeBox.Text.Trim(), _labelBox.Text,
+                                                    _baselineCheck.Checked, _memoBox.Text)
             _status.Text = "保存しました: " & snap.DisplayName &
                            If(snap.Manifest.Skipped.Count > 0, " (対象外 " & snap.Manifest.Skipped.Count.ToString() & "件)", "")
             RefreshSnapshots()
         Catch ex As Exception
             MessageBox.Show(Me, ex.Message, "保存できませんでした", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+        End Try
+    End Sub
+
+    Private Sub OnApplyBaseline(sender As Object, e As EventArgs)
+        Dim snap = SelectedSnapshot()
+        If snap Is Nothing Then
+            MessageBox.Show(Me, "基準マークを付けるスナップショットを選んでください。", "基準マーク",
+                            MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Return
+        End If
+        Try
+            SnapshotStore.SetBaselineAndMemo(snap, _baselineCheck.Checked, _memoBox.Text)
+            Dim index = _snapshotList.SelectedIndices(0)
+            RefreshSnapshots()
+            If index < _snapshotList.Items.Count Then _snapshotList.Items(index).Selected = True
+            _status.Text = "基準/メモを反映しました: " & snap.DisplayName
+        Catch ex As Exception
+            MessageBox.Show(Me, ex.Message, "反映できませんでした", MessageBoxButtons.OK, MessageBoxIcon.Warning)
         End Try
     End Sub
 
@@ -163,6 +192,8 @@ Public Class MainForm
         _diffList.Items.Clear()
         _diffs = New List(Of DiffEntry)()
         If snap Is Nothing Then Return
+        _baselineCheck.Checked = snap.Manifest.IsBaseline
+        _memoBox.Text = snap.Manifest.Memo
         If Not Directory.Exists(_targetBox.Text.Trim()) Then
             _diffText.Text = "対象フォルダが見つかりません。対象フォルダを選んでください。"
             Return

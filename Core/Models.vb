@@ -18,6 +18,10 @@ Public Class SnapshotManifest
     Public Property Label As String = ""
     Public Property CreatedAt As String = ""
     Public Property TargetName As String = ""
+    ''' <summary>正常に配信できた基準スナップショットかどうか。</summary>
+    Public Property IsBaseline As Boolean
+    ''' <summary>基準メモ(配信名や日付など)。</summary>
+    Public Property Memo As String = ""
     Public Property Files As List(Of SnapshotFileEntry) = New List(Of SnapshotFileEntry)()
     Public Property Skipped As List(Of String) = New List(Of String)()
 End Class
@@ -27,7 +31,10 @@ Public Class SnapshotInfo
     Public Property Manifest As SnapshotManifest = New SnapshotManifest()
     Public ReadOnly Property DisplayName As String
         Get
-            Return Manifest.CreatedAt & "  " & Manifest.Label & "  (" & Manifest.Files.Count.ToString() & "ファイル)"
+            Dim text = If(Manifest.IsBaseline, "[基準] ", "") & Manifest.CreatedAt & "  " & Manifest.Label &
+                       "  (" & Manifest.Files.Count.ToString() & "ファイル)"
+            If Not String.IsNullOrWhiteSpace(Manifest.Memo) Then text &= "  メモ: " & Manifest.Memo.Trim()
+            Return text
         End Get
     End Property
 End Class
