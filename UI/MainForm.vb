@@ -192,12 +192,12 @@ Public Class MainForm
         _diffList.Items.Clear()
         _diffs = New List(Of DiffEntry)()
         If snap Is Nothing Then Return
+        _baselineCheck.Checked = snap.Manifest.IsBaseline
+        _memoBox.Text = snap.Manifest.Memo
         If Not Directory.Exists(_targetBox.Text.Trim()) Then
             _diffText.Text = "対象フォルダが見つかりません。対象フォルダを選んでください。"
             Return
         End If
-        _baselineCheck.Checked = snap.Manifest.IsBaseline
-        _memoBox.Text = snap.Manifest.Memo
         _diffs = DiffEngine.Compare(snap, _targetBox.Text.Trim())
         For Each diff In _diffs
             Dim item As New ListViewItem(diff.KindText)

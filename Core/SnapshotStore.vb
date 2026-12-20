@@ -125,7 +125,10 @@ Public Module SnapshotStore
     ''' <summary>manifest.json を書き直す(基準マーク・メモ更新用)。</summary>
     Public Sub SaveManifest(folder As String, manifest As SnapshotManifest)
         Dim json = JsonSerializer.Serialize(manifest, New JsonSerializerOptions With {.WriteIndented = True})
-        File.WriteAllText(Path.Combine(folder, "manifest.json"), json, New Text.UTF8Encoding(False))
+        Dim manifestPath = Path.Combine(folder, "manifest.json")
+        Dim tempPath = manifestPath & ".tmp"
+        File.WriteAllText(tempPath, json, New Text.UTF8Encoding(False))
+        File.Move(tempPath, manifestPath, True)
     End Sub
 
     ''' <summary>
@@ -152,8 +155,12 @@ Public Module SnapshotStore
         Dim result As New List(Of SnapshotInfo)()
         If Not Directory.Exists(storeRoot) Then Return result
         For Each dirPath In Directory.GetDirectories(storeRoot)
-            Dim snap = LoadSnapshot(dirPath)
-            If snap IsNot Nothing Then result.Add(snap)
+            Try
+                Dim snap = LoadSnapshot(dirPath)
+                If snap IsNot Nothing Then result.Add(snap)
+            Catch
+                ' 壊れたmanifestのフォルダは一覧から除く(他が読めなくならないように)
+            End Try
         Next
         result.Sort(Function(a, b) String.Compare(b.FolderPath, a.FolderPath, StringComparison.OrdinalIgnoreCase))
         Return result

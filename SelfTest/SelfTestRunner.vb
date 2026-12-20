@@ -105,6 +105,13 @@ Public Module SelfTestRunner
             Dim legacy = SnapshotStore.LoadSnapshot(legacyDir)
             Check("旧形式manifest互換", legacy IsNot Nothing AndAlso Not legacy.Manifest.IsBaseline AndAlso legacy.Manifest.Memo = "")
 
+            Check("manifest保存後に一時ファイルが残らない",
+                  Not File.Exists(Path.Combine(baseline.FolderPath, "manifest.json.tmp")))
+            Dim brokenDir = Path.Combine(store, "broken-snapshot")
+            Directory.CreateDirectory(brokenDir)
+            File.WriteAllText(Path.Combine(brokenDir, "manifest.json"), "{broken", New Text.UTF8Encoding(False))
+            Check("壊れたmanifestがあっても一覧が読める", SnapshotStore.ListSnapshots(store).Count >= 3)
+
             ' 存在しない対象は例外
             Dim threw = False
             Try
