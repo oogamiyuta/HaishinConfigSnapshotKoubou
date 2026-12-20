@@ -12,9 +12,9 @@
     <OptionExplicit>On</OptionExplicit>
     <OptionInfer>On</OptionInfer>
     <Nullable>disable</Nullable>
-    <Version>1.1.0</Version>
-    <AssemblyVersion>1.1.0.0</AssemblyVersion>
-    <FileVersion>1.1.0.0</FileVersion>
+    <Version>1.2.0</Version>
+    <AssemblyVersion>1.2.0.0</AssemblyVersion>
+    <FileVersion>1.2.0.0</FileVersion>
     <Product>配信・ゲーム設定スナップショット工房 (無料版)</Product>
     <Description>OBSとゲーム設定ファイルを日付付きで保存して差分確認できるWindowsツール(無料版)</Description>
   </PropertyGroup>
