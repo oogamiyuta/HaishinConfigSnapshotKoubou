@@ -1,5 +1,6 @@
 Imports System.Collections.Generic
 Imports System.IO
+Imports System.Diagnostics
 Imports System.Security.Cryptography
 Imports System.Text.Json
 
@@ -76,7 +77,11 @@ Public Module SnapshotStore
     ''' <summary>スナップショットを作成する。元フォルダは変更しない。</summary>
     Public Function CreateSnapshot(targetDir As String, storeRoot As String, label As String,
                                    Optional isBaseline As Boolean = False,
-                                   Optional memo As String = "") As SnapshotInfo
+                                   Optional memo As String = "",
+                                   Optional obsVersion As String = "",
+                                   Optional sceneCollection As String = "",
+                                   Optional gameExePath As String = "",
+                                   Optional pluginsText As String = "") As SnapshotInfo
         If Not Directory.Exists(targetDir) Then
             Throw New DirectoryNotFoundException("対象フォルダが見つかりません: " & targetDir)
         End If
@@ -97,7 +102,8 @@ Public Module SnapshotStore
             .CreatedAt = now.ToString("yyyy-MM-dd HH:mm:ss"),
             .TargetName = New DirectoryInfo(targetDir).Name,
             .IsBaseline = isBaseline,
-            .Memo = If(memo, "").Trim()
+            .Memo = If(memo, "").Trim(),
+            .Environment = BuildEnvironment(obsVersion, sceneCollection, gameExePath, pluginsText)
         }
         Dim skipped As New List(Of String)()
         For Each filePath In EnumerateTargetFiles(targetDir, skipped)
@@ -119,7 +125,69 @@ Public Module SnapshotStore
         Next
         manifest.Skipped = skipped
         SaveManifest(folder, manifest)
+        SaveEnvironmentText(folder, manifest)
         Return New SnapshotInfo With {.FolderPath = folder, .Manifest = manifest}
+    End Function
+
+    ''' <summary>実行ファイルのファイルバージョンを取得する(取れなければ空)。</summary>
+    Public Function GetFileVersion(filePath As String) As String
+        If String.IsNullOrWhiteSpace(filePath) OrElse Not File.Exists(filePath) Then Return ""
+        Try
+            Dim info = FileVersionInfo.GetVersionInfo(filePath)
+            Return If(info.FileVersion, "").Trim()
+        Catch
+            Return ""
+        End Try
+    End Function
+
+    ''' <summary>環境情報を組み立てる。ゲーム実行ファイルがあれば名前とバージョンを自動取得する。</summary>
+    Public Function BuildEnvironment(obsVersion As String, sceneCollection As String, gameExePath As String,
+                                     Optional pluginsText As String = "") As SnapshotEnvironment
+        Dim env As New SnapshotEnvironment With {
+            .ObsVersion = If(obsVersion, "").Trim(),
+            .SceneCollection = If(sceneCollection, "").Trim(),
+            .Plugins = ParseTags(pluginsText)
+        }
+        If Not String.IsNullOrWhiteSpace(gameExePath) AndAlso File.Exists(gameExePath) Then
+            env.GameName = Path.GetFileNameWithoutExtension(gameExePath)
+            env.GameVersion = GetFileVersion(gameExePath)
+        End If
+        Return env
+    End Function
+
+    ''' <summary>環境情報を人が読めるテキスト形式(environment.txt用)にする。</summary>
+    Public Function FormatEnvironmentText(env As SnapshotEnvironment) As String
+        Dim lines As New List(Of String)()
+        If env Is Nothing Then Return ""
+        If Not String.IsNullOrWhiteSpace(env.ObsVersion) Then lines.Add("OBSバージョン: " & env.ObsVersion.Trim())
+        If Not String.IsNullOrWhiteSpace(env.SceneCollection) Then lines.Add("シーンコレクション: " & env.SceneCollection.Trim())
+        If Not String.IsNullOrWhiteSpace(env.GameName) Then
+            Dim gameLine = "ゲーム: " & env.GameName.Trim()
+            If Not String.IsNullOrWhiteSpace(env.GameVersion) Then gameLine &= " (" & env.GameVersion.Trim() & ")"
+            lines.Add(gameLine)
+        End If
+        If env.Plugins IsNot Nothing Then
+            For Each plugin In env.Plugins
+                lines.Add("プラグイン: " & plugin)
+            Next
+        End If
+        Return String.Join(vbCrLf, lines)
+    End Function
+
+    ''' <summary>環境情報があれば environment.txt としてスナップショットへ書き出す。</summary>
+    Public Sub SaveEnvironmentText(folder As String, manifest As SnapshotManifest)
+        If manifest Is Nothing OrElse manifest.Environment Is Nothing OrElse Not manifest.Environment.HasAny Then Return
+        File.WriteAllText(Path.Combine(folder, "environment.txt"), FormatEnvironmentText(manifest.Environment), New Text.UTF8Encoding(False))
+    End Sub
+
+    ''' <summary>既存スナップショットへ環境情報を付け直して manifest.json と environment.txt へ保存する。</summary>
+    Public Function SetEnvironment(snapshot As SnapshotInfo, obsVersion As String, sceneCollection As String, gameExePath As String,
+                                   Optional pluginsText As String = "") As SnapshotInfo
+        If snapshot Is Nothing Then Throw New ArgumentNullException(NameOf(snapshot))
+        snapshot.Manifest.Environment = BuildEnvironment(obsVersion, sceneCollection, gameExePath, pluginsText)
+        SaveManifest(snapshot.FolderPath, snapshot.Manifest)
+        SaveEnvironmentText(snapshot.FolderPath, snapshot.Manifest)
+        Return snapshot
     End Function
 
     ''' <summary>manifest.json を書き直す(基準マーク・メモ更新用)。</summary>

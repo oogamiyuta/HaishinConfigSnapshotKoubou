@@ -124,6 +124,23 @@ Public Module SelfTestRunner
             Check("タグ収集にゲームが含まれる", SnapshotStore.CollectTags(allSnaps).Contains("ゲーム"))
             Check("タグ解析は読点と空白も区切る", SnapshotStore.ParseTags("a、b c").Count = 3)
 
+            ' 環境情報マニフェスト (hub task 306)
+            Dim envSnap = SnapshotStore.CreateSnapshot(target, store, "環境付き", False, "", "31.0.2", "メインシーン", "", "plugin-a, plugin-b")
+            Check("環境情報がmanifestに記録される", envSnap.Manifest.Environment.ObsVersion = "31.0.2" AndAlso envSnap.Manifest.Environment.SceneCollection = "メインシーン")
+            Check("プラグインが記録される", envSnap.Manifest.Environment.Plugins.Count = 2)
+            Check("environment.txtが同梱される", File.Exists(Path.Combine(envSnap.FolderPath, "environment.txt")))
+            Dim envText = File.ReadAllText(Path.Combine(envSnap.FolderPath, "environment.txt"))
+            Check("environment.txtにOBSバージョンとシーン名", envText.Contains("OBSバージョン: 31.0.2") AndAlso envText.Contains("メインシーン"))
+            Dim envReloaded = SnapshotStore.LoadSnapshot(envSnap.FolderPath)
+            Check("環境情報が再読み込みで残る", envReloaded IsNot Nothing AndAlso envReloaded.Manifest.Environment.ObsVersion = "31.0.2")
+            Check("一覧表示にOBSバージョン", envReloaded.DisplayName.Contains("OBS: 31.0.2"))
+            Check("環境なしスナップショットにはenvironment.txtを作らない", Not File.Exists(Path.Combine(snap.FolderPath, "environment.txt")))
+            SnapshotStore.SetEnvironment(snap, "30.1.0", "", "", "")
+            Dim envAttached = SnapshotStore.LoadSnapshot(snap.FolderPath)
+            Check("既存へ環境情報を後付けできる", envAttached.Manifest.Environment.ObsVersion = "30.1.0" AndAlso File.Exists(Path.Combine(snap.FolderPath, "environment.txt")))
+            Check("旧形式manifestでは環境情報が空", legacy IsNot Nothing AndAlso legacy.Manifest.Environment IsNot Nothing AndAlso Not legacy.Manifest.Environment.HasAny)
+            Check("存在しない実行ファイルのバージョンは空", SnapshotStore.GetFileVersion(Path.Combine(root, "no-such.exe")) = "")
+
             Check("manifest保存後に一時ファイルが残らない",
                   Not File.Exists(Path.Combine(baseline.FolderPath, "manifest.json.tmp")))
             Dim brokenDir = Path.Combine(store, "broken-snapshot")
