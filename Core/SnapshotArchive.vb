@@ -31,6 +31,8 @@ Public Module SnapshotArchive
         Public Property Memo As String = ""
         Public Property Files As List(Of SnapshotFileEntry) = New List(Of SnapshotFileEntry)()
         Public Property Skipped As List(Of String) = New List(Of String)()
+        ''' <summary>作成時点の環境情報(#469)。旧形式のZIPでは Nothing。</summary>
+        Public Property Environment As EnvironmentManifest
     End Class
 
     Public Enum ImportItemStatus
@@ -128,7 +130,8 @@ Public Module SnapshotArchive
             .TargetName = snapshot.Manifest.TargetName,
             .IsBaseline = snapshot.Manifest.IsBaseline,
             .Memo = snapshot.Manifest.Memo,
-            .Skipped = New List(Of String)(snapshot.Manifest.Skipped)
+            .Skipped = New List(Of String)(snapshot.Manifest.Skipped),
+            .Environment = snapshot.Manifest.Environment
         }
         For Each entry In snapshot.Manifest.Files
             Dim sourcePath = SnapshotStore.SnapshotFilePath(snapshot, entry.RelativePath)
@@ -162,6 +165,14 @@ Public Module SnapshotArchive
                         Dim bytes = New Text.UTF8Encoding(False).GetBytes(json)
                         entryStream.Write(bytes, 0, bytes.Length)
                     End Using
+                    If manifest.Environment IsNot Nothing Then
+                        Dim envEntry = archive.CreateEntry("environment.json", CompressionLevel.Optimal)
+                        Using envStream = envEntry.Open()
+                            Dim envJson = JsonSerializer.Serialize(manifest.Environment, New JsonSerializerOptions With {.WriteIndented = True})
+                            Dim envBytes = New Text.UTF8Encoding(False).GetBytes(envJson)
+                            envStream.Write(envBytes, 0, envBytes.Length)
+                        End Using
+                    End If
                     For Each entry In manifest.Files
                         Dim zipEntry = archive.CreateEntry(ToArchiveEntryName(entry.RelativePath), CompressionLevel.Optimal)
                         Using entryStream = zipEntry.Open()

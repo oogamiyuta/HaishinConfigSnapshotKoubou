@@ -1,4 +1,5 @@
 Imports System.IO
+Imports System.Text.Json
 Imports System.Windows.Forms
 
 Public Module Program
@@ -23,6 +24,17 @@ Public Module Program
                         Dim snap = SnapshotStore.CreateSnapshot(args(i + 1), args(i + 2),
                                                                 If(i + 3 < args.Length, args(i + 3), "手動保存"))
                         Console.WriteLine("snapshot: " & snap.FolderPath & " files=" & snap.Manifest.Files.Count.ToString())
+                        Return 0
+                    Catch ex As Exception
+                        Console.Error.WriteLine(ex.Message)
+                        Return 1
+                    End Try
+                Case "--envinfo"
+                    If i + 1 >= args.Length Then Return 2
+                    Try
+                        Dim env = EnvironmentCollector.Collect(args(i + 1),
+                                                               If(i + 2 < args.Length, args(i + 2), Nothing))
+                        Console.WriteLine(JsonSerializer.Serialize(env, New JsonSerializerOptions With {.WriteIndented = True}))
                         Return 0
                     Catch ex As Exception
                         Console.Error.WriteLine(ex.Message)
