@@ -11,6 +11,11 @@ Public Class MainForm
     Private ReadOnly _labelBox As New TextBox()
     Private ReadOnly _memoBox As New TextBox()
     Private ReadOnly _baselineCheck As New CheckBox()
+    Private ReadOnly _titleBox As New TextBox()
+    Private ReadOnly _tagsBox As New TextBox()
+    Private ReadOnly _searchBox As New TextBox()
+    Private ReadOnly _tagFilterBox As New TextBox()
+    Private _allSnapshots As New List(Of SnapshotInfo)()
     Private ReadOnly _snapshotList As New ListView()
     Private ReadOnly _diffList As New ListView()
     Private ReadOnly _diffText As New TextBox()
@@ -27,7 +32,7 @@ Public Class MainForm
         Font = New Font("Yu Gothic UI", 10)
         StartPosition = FormStartPosition.CenterScreen
 
-        Dim top As New TableLayoutPanel With {.Dock = DockStyle.Top, .Height = 222, .ColumnCount = 4, .Padding = New Padding(10)}
+        Dim top As New TableLayoutPanel With {.Dock = DockStyle.Top, .Height = 330, .ColumnCount = 4, .Padding = New Padding(10)}
         top.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 130))
         top.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
         top.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 150))
@@ -81,7 +86,24 @@ Public Class MainForm
         Dim importButton As New Button With {.Text = "ZIPを取り込む...", .Dock = DockStyle.Fill}
         AddHandler importButton.Click, AddressOf OnImportZip
         top.Controls.Add(importButton, 3, 5)
-        For r = 0 To 5
+        AddRow(top, 6, "配信タイトル", _titleBox)
+        Dim metaButton As New Button With {.Text = "タイトル/タグ/メモ反映", .Dock = DockStyle.Fill}
+        AddHandler metaButton.Click, AddressOf OnApplyMeta
+        top.Controls.Add(metaButton, 3, 6)
+        AddRow(top, 7, "タグ(,区切り)", _tagsBox)
+        AddRow(top, 8, "検索キーワード", _searchBox)
+        _tagFilterBox.Dock = DockStyle.Fill
+        top.Controls.Add(_tagFilterBox, 2, 8)
+        Dim clearSearchButton As New Button With {.Text = "検索クリア", .Dock = DockStyle.Fill}
+        AddHandler clearSearchButton.Click, Sub()
+                                                 _searchBox.Text = ""
+                                                 _tagFilterBox.Text = ""
+                                                 RefreshSnapshots()
+                                             End Sub
+        top.Controls.Add(clearSearchButton, 3, 8)
+        AddHandler _searchBox.TextChanged, Sub() RefreshSnapshots()
+        AddHandler _tagFilterBox.TextChanged, Sub() RefreshSnapshots()
+        For r = 0 To 8
             top.RowStyles.Add(New RowStyle(SizeType.Absolute, If(r = 4, 42, 36)))
         Next
 
@@ -240,13 +262,36 @@ Public Class MainForm
         End Using
     End Sub
 
+    Private Sub OnApplyMeta(sender As Object, e As EventArgs)
+        Dim snap = SelectedSnapshot()
+        If snap Is Nothing Then
+            MessageBox.Show(Me, "タイトル/タグを付けるスナップショットを選んでください。", "タイトル/タグ",
+                            MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Return
+        End If
+        Try
+            SnapshotStore.SetSnapshotMeta(snap, _titleBox.Text, _tagsBox.Text, _memoBox.Text)
+            Dim index = _snapshotList.SelectedIndices(0)
+            RefreshSnapshots()
+            If index < _snapshotList.Items.Count Then _snapshotList.Items(index).Selected = True
+            _status.Text = "タイトル/タグ/メモを反映しました: " & snap.DisplayName
+        Catch ex As Exception
+            MessageBox.Show(Me, ex.Message, "反映できませんでした", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+        End Try
+    End Sub
+
     Private Sub RefreshSnapshots()
-        _snapshots = SnapshotStore.ListSnapshots(_storeBox.Text.Trim())
+        _allSnapshots = SnapshotStore.ListSnapshots(_storeBox.Text.Trim())
+        _snapshots = SnapshotStore.FilterSnapshots(_allSnapshots, _searchBox.Text, _tagFilterBox.Text)
         _snapshotList.Items.Clear()
         For Each snap In _snapshots
             _snapshotList.Items.Add(New ListViewItem(snap.DisplayName))
         Next
-        _status.Text = "スナップショット " & _snapshots.Count.ToString() & "件"
+        If String.IsNullOrWhiteSpace(_searchBox.Text) AndAlso String.IsNullOrWhiteSpace(_tagFilterBox.Text) Then
+            _status.Text = "スナップショット " & _snapshots.Count.ToString() & "件 (右の欄はタグ絞り込み)"
+        Else
+            _status.Text = "絞り込み結果 " & _snapshots.Count.ToString() & "件 / 全 " & _allSnapshots.Count.ToString() & "件"
+        End If
     End Sub
 
     Private Function SelectedSnapshot() As SnapshotInfo
@@ -261,6 +306,8 @@ Public Class MainForm
         If snap Is Nothing Then Return
         _baselineCheck.Checked = snap.Manifest.IsBaseline
         _memoBox.Text = snap.Manifest.Memo
+        _titleBox.Text = snap.Manifest.StreamTitle
+        _tagsBox.Text = SnapshotStore.TagsToText(snap.Manifest.Tags)
         If Not Directory.Exists(_targetBox.Text.Trim()) Then
             _diffText.Text = "対象フォルダが見つかりません。対象フォルダを選んでください。"
             Return
