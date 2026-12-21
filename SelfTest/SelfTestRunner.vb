@@ -239,6 +239,68 @@ Public Module SelfTestRunner
             Check("ZIP読み戻しで環境情報が残る", envReadBack.Environment IsNot Nothing AndAlso
                   envReadBack.Environment.Plugins.Any(Function(pl) pl.Name = "cool-plugin"))
 
+            ' ---- ゲーム版数走査の堅牢化(Codex指摘) ----
+            ' 読める .acf / 除外(cache・logs)配下の .acf / アクセス不可フォルダを混在させる。
+            Dim resilientTarget = Path.Combine(root, "game-resilient")
+            Directory.CreateDirectory(Path.Combine(resilientTarget, "steamapps"))
+            Directory.CreateDirectory(Path.Combine(resilientTarget, "cache"))
+            Directory.CreateDirectory(Path.Combine(resilientTarget, "logs"))
+            Dim acfTemplate As Func(Of String, String, String) =
+                Function(appName, buildId)
+                    Return """AppState""" & vbLf & "{" & vbLf &
+                           "  ""name""  """ & appName & """" & vbLf &
+                           "  ""buildid""  """ & buildId & """" & vbLf & "}" & vbLf
+                End Function
+            File.WriteAllText(Path.Combine(resilientTarget, "steamapps", "appmanifest_111.acf"),
+                              acfTemplate("Readable Game", "11111111"), New Text.UTF8Encoding(False))
+            File.WriteAllText(Path.Combine(resilientTarget, "cache", "appmanifest_222.acf"),
+                              acfTemplate("Cached Game", "22222222"), New Text.UTF8Encoding(False))
+            File.WriteAllText(Path.Combine(resilientTarget, "logs", "appmanifest_333.acf"),
+                              acfTemplate("Logged Game", "33333333"), New Text.UTF8Encoding(False))
+
+            ' 読めないフォルダ: 実在しない先へのジャンクションを作る。
+            ' このフォルダの列挙は例外になるため、フォルダ単位で処理しない
+            ' 走査では全体が止まる。ACL拒否は管理者実行では効かない環境が
+            ' あるため、確実に失敗するこちらで再現する。
+            Dim brokenLink = Path.Combine(resilientTarget, "broken-link")
+            Dim brokenEffective = False
+            Try
+                Dim mklinkInfo As New Global.System.Diagnostics.ProcessStartInfo(
+                    "cmd.exe",
+                    "/c mklink /J " & brokenLink & " " & Path.Combine(root, "missing-target-xyz")) With {
+                    .UseShellExecute = False, .CreateNoWindow = True}
+                Using proc = Global.System.Diagnostics.Process.Start(mklinkInfo)
+                    proc.WaitForExit(10000)
+                    brokenEffective = (proc.ExitCode = 0)
+                End Using
+                If brokenEffective Then
+                    Try
+                        Directory.GetFiles(brokenLink)
+                        brokenEffective = False
+                    Catch
+                        brokenEffective = True
+                    End Try
+                End If
+            Catch
+                brokenEffective = False
+            End Try
+            Try
+                Dim resilientEnv = EnvironmentCollector.Collect(resilientTarget, Path.Combine(root, "no-such-install"))
+                Check("ゲーム版数: 読めるacfは収集される", resilientEnv.Games.Any(Function(g) g.BuildId = "11111111"))
+                Check("ゲーム版数: cache配下のacfは除外される", Not resilientEnv.Games.Any(Function(g) g.BuildId = "22222222"))
+                Check("ゲーム版数: logs配下のacfは除外される", Not resilientEnv.Games.Any(Function(g) g.BuildId = "33333333"))
+                If brokenEffective Then
+                    Check("ゲーム版数: 読めないフォルダがあっても全滅しない",
+                          resilientEnv.Games.Any(Function(g) g.BuildId = "11111111"))
+                End If
+            Finally
+                ' 後始末(全体削除)ができるようリンクを先に外す
+                Try
+                    If Directory.Exists(brokenLink) Then Directory.Delete(brokenLink, False)
+                Catch
+                End Try
+            End Try
+
             ' 存在しない対象は例外
             Dim threw = False
             Try

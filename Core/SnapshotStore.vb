@@ -312,8 +312,14 @@ Public Module EnvironmentCollector
 
     Private Sub CollectGameVersions(targetDir As String, env As EnvironmentManifest)
         ' Steamの appmanifest_*.acf(buildidを版数として記録)
+        ' Directory.GetFiles(AllDirectories) はアクセス不可のフォルダが
+        ' 1つあるだけで例外になり、読める .acf まで全滅する。そのため
+        ' ディレクトリ単位で例外を処理する EnumerateTargetFiles 経由で
+        ' 走査する(キャッシュ/ログ等の除外も同関数のルールが適用される)。
         Try
-            For Each acfPath In Directory.GetFiles(targetDir, "*.acf", SearchOption.AllDirectories)
+            Dim acfPaths = SnapshotStore.EnumerateTargetFiles(targetDir).
+                Where(Function(p) Path.GetExtension(p).Equals(".acf", StringComparison.OrdinalIgnoreCase)).ToList()
+            For Each acfPath In acfPaths
                 If env.Games.Count >= MaxGames Then Exit For
                 Try
                     Dim acfText = File.ReadAllText(acfPath, Text.Encoding.UTF8)
