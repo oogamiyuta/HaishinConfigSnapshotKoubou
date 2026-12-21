@@ -280,6 +280,8 @@ Public Class MainForm
         Next
         Dim changed = _diffs.Where(Function(d) d.Kind <> DiffKind.Same).Count()
         _status.Text = snap.DisplayName & " / 差分 " & changed.ToString() & "件"
+        _diffText.Text = EnvironmentCollector.Summarize(snap.Manifest.Environment).Replace(vbLf, vbCrLf) & vbCrLf & vbCrLf &
+                         "変更行を選ぶとテキスト差分(- 保存時 / + 現在)が出ます。"
     End Sub
 
     Private Sub ShowTextDiff()

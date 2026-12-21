@@ -177,6 +177,68 @@ Public Module SelfTestRunner
             End Try
             Check("破損ZIPの取り込みは中止", corruptThrew)
 
+
+            ' ---- 環境マニフェスト同梱(#469) ----
+            ' ダミーOBSインストール先(実OBSには触れない。版数は空ファイルなので未記録扱い)
+            Dim installDir = Path.Combine(root, "obs-install-dummy")
+            Directory.CreateDirectory(Path.Combine(installDir, "bin", "64bit"))
+            Directory.CreateDirectory(Path.Combine(installDir, "obs-plugins", "64bit"))
+            File.WriteAllBytes(Path.Combine(installDir, "bin", "64bit", "obs64.exe"), New Byte() {1})
+            File.WriteAllBytes(Path.Combine(installDir, "obs-plugins", "64bit", "cool-plugin.dll"), New Byte() {2})
+            ' ダミーゲームフォルダ(Steam .acf と version.txt)
+            Dim gameTarget = Path.Combine(root, "game-dummy")
+            Directory.CreateDirectory(gameTarget)
+            File.WriteAllText(Path.Combine(gameTarget, "appmanifest_480.acf"),
+                              """AppState""" & vbLf & "{" & vbLf &
+                              "  ""appid""  ""480""" & vbLf &
+                              "  ""name""  ""Dummy Game""" & vbLf &
+                              "  ""buildid""  ""12345678""" & vbLf & "}" & vbLf,
+                              New Text.UTF8Encoding(False))
+            File.WriteAllText(Path.Combine(gameTarget, "version.txt"), "1.20.1" & vbLf, New Text.UTF8Encoding(False))
+
+            Check("acf解析(buildid)", EnvironmentCollector.ParseAcfValue("""name"" ""X"" ""buildid"" ""999""", "buildid") = "999")
+            Check("acf解析(無いキーは空)", EnvironmentCollector.ParseAcfValue("""name"" ""X""", "buildid") = "")
+
+            Dim envSnap = SnapshotStore.CreateSnapshot(gameTarget, store, "環境付き", False, "", installDir)
+            Check("環境マニフェストが記録される", envSnap.Manifest.Environment IsNot Nothing)
+            Check("環境にOBSインストール先が残る", envSnap.Manifest.Environment.ObsInstallDir = installDir)
+            Check("プラグインDLLが環境に含まれる",
+                  envSnap.Manifest.Environment.Plugins.Any(Function(pl) pl.Name = "cool-plugin"))
+            Check("ゲーム版数(acf buildid)が環境に含まれる",
+                  envSnap.Manifest.Environment.Games.Any(Function(g) g.Name = "Dummy Game" AndAlso g.BuildId = "12345678"))
+            Check("ゲーム版数(version.txt)が環境に含まれる",
+                  envSnap.Manifest.Environment.Games.Any(Function(g) g.SourceFile = "version.txt" AndAlso g.Version = "1.20.1"))
+            Check("environment.jsonが同梱される", File.Exists(Path.Combine(envSnap.FolderPath, "environment.json")))
+            Dim envReloaded = SnapshotStore.LoadSnapshot(envSnap.FolderPath)
+            Check("環境マニフェストが再読み込みで残る",
+                  envReloaded IsNot Nothing AndAlso envReloaded.Manifest.Environment IsNot Nothing AndAlso
+                  envReloaded.Manifest.Environment.Games.Count = envSnap.Manifest.Environment.Games.Count)
+
+            ' 設定フォルダ側plugins(OBS設定ダミーへ空フォルダを追加。ファイル数には影響しない)
+            Directory.CreateDirectory(Path.Combine(target, "plugins", "my-config-plugin"))
+            Dim envSnap2 = SnapshotStore.CreateSnapshot(target, store, "OBS環境", False, "", installDir)
+            Check("設定フォルダのプラグインが環境に含まれる",
+                  envSnap2.Manifest.Environment.Plugins.Any(Function(pl) pl.Name = "my-config-plugin"))
+
+            ' 存在しないインストール先でも例外にせず注記が残る
+            Dim envMissing = EnvironmentCollector.Collect(gameTarget, Path.Combine(root, "no-such-install"))
+            Check("OBS先が無くても環境収集は続行", envMissing IsNot Nothing AndAlso envMissing.Notes.Count >= 1 AndAlso envMissing.Games.Count >= 1)
+            Check("旧形式manifestの環境はNothing", legacy.Manifest.Environment Is Nothing)
+            Check("環境要約にOBSとプラグイン件数", EnvironmentCollector.Summarize(envSnap.Manifest.Environment).Contains("プラグイン"))
+            Check("環境要約(旧形式)", EnvironmentCollector.Summarize(Nothing).Contains("記録なし"))
+
+            ' 環境付きZIP: マニフェストと environment.json に環境情報が同梱される
+            Dim envZipPath = Path.Combine(root, "export-env.zip")
+            Dim envExported = SnapshotArchive.ExportSnapshot(envSnap, envZipPath)
+            Check("ZIPマニフェストに環境情報", envExported.Environment IsNot Nothing AndAlso
+                  envExported.Environment.Games.Any(Function(g) g.BuildId = "12345678"))
+            Using zip = ZipFile.OpenRead(envZipPath)
+                Check("ZIP内にenvironment.json", zip.GetEntry("environment.json") IsNot Nothing)
+            End Using
+            Dim envReadBack = SnapshotArchive.ReadArchiveManifest(envZipPath)
+            Check("ZIP読み戻しで環境情報が残る", envReadBack.Environment IsNot Nothing AndAlso
+                  envReadBack.Environment.Plugins.Any(Function(pl) pl.Name = "cool-plugin"))
+
             ' 存在しない対象は例外
             Dim threw = False
             Try

@@ -24,6 +24,8 @@ Public Class SnapshotManifest
     Public Property Memo As String = ""
     Public Property Files As List(Of SnapshotFileEntry) = New List(Of SnapshotFileEntry)()
     Public Property Skipped As List(Of String) = New List(Of String)()
+    ''' <summary>作成時点の環境情報(#469)。旧形式のmanifestでは Nothing。</summary>
+    Public Property Environment As EnvironmentManifest
 End Class
 
 Public Class SnapshotInfo
@@ -37,6 +39,38 @@ Public Class SnapshotInfo
             Return text
         End Get
     End Property
+End Class
+
+''' <summary>プラグイン1件の名前と版数(#469 環境マニフェスト用)。</summary>
+Public Class PluginVersionInfo
+    Public Property Name As String = ""
+    Public Property Version As String = ""
+    ''' <summary>取得元(設定フォルダ / OBSインストール など)。</summary>
+    Public Property Source As String = ""
+End Class
+
+''' <summary>ゲーム1件の版数情報(.acf の buildid や version.txt から取得)。</summary>
+Public Class GameVersionInfo
+    Public Property Name As String = ""
+    Public Property Version As String = ""
+    Public Property BuildId As String = ""
+    ''' <summary>取得元ファイル名(version.txt / appmanifest_*.acf など)。</summary>
+    Public Property SourceFile As String = ""
+End Class
+
+''' <summary>
+''' スナップショット作成時点の環境情報(#469)。
+''' OBS本体の版数、プラグイン名と版数、ゲームの版数を記録し、
+''' 別PCで再現する時に「版数が違う」ことに気付けるようにする。
+''' 名前と版数だけを記録し、設定値や秘密情報は含めない。
+''' </summary>
+Public Class EnvironmentManifest
+    Public Property CapturedAt As String = ""
+    Public Property ObsVersion As String = ""
+    Public Property ObsInstallDir As String = ""
+    Public Property Plugins As List(Of PluginVersionInfo) = New List(Of PluginVersionInfo)()
+    Public Property Games As List(Of GameVersionInfo) = New List(Of GameVersionInfo)()
+    Public Property Notes As List(Of String) = New List(Of String)()
 End Class
 
 Public Class DiffEntry
