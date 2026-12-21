@@ -143,6 +143,77 @@ Public Module SnapshotStore
         Return snapshot
     End Function
 
+    ''' <summary>タグ文字列(カンマ・読点・空白区切り)を正規化し、重複を取り除く。</summary>
+    Public Function ParseTags(text As String) As List(Of String)
+        Dim result As New List(Of String)()
+        If String.IsNullOrWhiteSpace(text) Then Return result
+        Dim seen As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        For Each part In text.Split(New Char() {","c, "、"c, "，"c, ";"c, "；"c, " "c, "　"c, "/"c}, StringSplitOptions.RemoveEmptyEntries)
+            Dim tag = part.Trim()
+            If tag <> "" AndAlso seen.Add(tag) Then result.Add(tag)
+        Next
+        Return result
+    End Function
+
+    Public Function TagsToText(tags As List(Of String)) As String
+        If tags Is Nothing Then Return ""
+        Return String.Join(", ", tags)
+    End Function
+
+    ''' <summary>既存スナップショットへ配信タイトル・タグ・メモを付け直して manifest.json へ保存する。設定ファイル本体には触れない。</summary>
+    Public Function SetSnapshotMeta(snapshot As SnapshotInfo, streamTitle As String, tagsText As String, memo As String) As SnapshotInfo
+        If snapshot Is Nothing Then Throw New ArgumentNullException(NameOf(snapshot))
+        snapshot.Manifest.StreamTitle = If(streamTitle, "").Trim()
+        snapshot.Manifest.Tags = ParseTags(tagsText)
+        snapshot.Manifest.Memo = If(memo, "").Trim()
+        SaveManifest(snapshot.FolderPath, snapshot.Manifest)
+        Return snapshot
+    End Function
+
+    ''' <summary>キーワードがラベル・配信タイトル・メモ・対象名・タグのいずれかに含まれるか(空なら常に一致)。</summary>
+    Public Function MatchesKeyword(snapshot As SnapshotInfo, keyword As String) As Boolean
+        If String.IsNullOrWhiteSpace(keyword) Then Return True
+        If snapshot Is Nothing OrElse snapshot.Manifest Is Nothing Then Return False
+        Dim m = snapshot.Manifest
+        Dim haystack = String.Join(" ", New String() {m.Label, m.StreamTitle, m.Memo, m.TargetName, TagsToText(m.Tags), m.CreatedAt})
+        Return haystack.IndexOf(keyword.Trim(), StringComparison.OrdinalIgnoreCase) >= 0
+    End Function
+
+    ''' <summary>タグが一致するか(空なら常に一致)。</summary>
+    Public Function MatchesTag(snapshot As SnapshotInfo, tag As String) As Boolean
+        If String.IsNullOrWhiteSpace(tag) Then Return True
+        If snapshot Is Nothing OrElse snapshot.Manifest Is Nothing OrElse snapshot.Manifest.Tags Is Nothing Then Return False
+        Dim wanted = tag.Trim()
+        Return snapshot.Manifest.Tags.Any(Function(t) String.Equals(t, wanted, StringComparison.OrdinalIgnoreCase))
+    End Function
+
+    ''' <summary>キーワードとタグでスナップショット一覧を絞り込む。</summary>
+    Public Function FilterSnapshots(snapshots As List(Of SnapshotInfo), keyword As String, tag As String) As List(Of SnapshotInfo)
+        Dim result As New List(Of SnapshotInfo)()
+        If snapshots Is Nothing Then Return result
+        For Each snap In snapshots
+            If MatchesKeyword(snap, keyword) AndAlso MatchesTag(snap, tag) Then result.Add(snap)
+        Next
+        Return result
+    End Function
+
+    ''' <summary>一覧内の全タグを重複なしで集める(絞り込み候補表示用)。</summary>
+    Public Function CollectTags(snapshots As List(Of SnapshotInfo)) As List(Of String)
+        Dim seen As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+        If snapshots IsNot Nothing Then
+            For Each snap In snapshots
+                If snap IsNot Nothing AndAlso snap.Manifest IsNot Nothing AndAlso snap.Manifest.Tags IsNot Nothing Then
+                    For Each tag In snap.Manifest.Tags
+                        If Not seen.ContainsKey(tag) Then seen(tag) = tag
+                    Next
+                End If
+            Next
+        End If
+        Dim result = seen.Values.ToList()
+        result.Sort(StringComparer.OrdinalIgnoreCase)
+        Return result
+    End Function
+
     Public Function LoadSnapshot(folder As String) As SnapshotInfo
         Dim manifestPath = Path.Combine(folder, "manifest.json")
         If Not File.Exists(manifestPath) Then Return Nothing

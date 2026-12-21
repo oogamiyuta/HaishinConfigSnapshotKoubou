@@ -22,6 +22,10 @@ Public Class SnapshotManifest
     Public Property IsBaseline As Boolean
     ''' <summary>基準メモ(配信名や日付など)。</summary>
     Public Property Memo As String = ""
+    ''' <summary>配信タイトル(検索・絞り込み用)。旧形式manifestでは空になる。</summary>
+    Public Property StreamTitle As String = ""
+    ''' <summary>タグ(検索・絞り込み用)。旧形式manifestでは空になる。</summary>
+    Public Property Tags As List(Of String) = New List(Of String)()
     Public Property Files As List(Of SnapshotFileEntry) = New List(Of SnapshotFileEntry)()
     Public Property Skipped As List(Of String) = New List(Of String)()
 End Class
@@ -33,6 +37,8 @@ Public Class SnapshotInfo
         Get
             Dim text = If(Manifest.IsBaseline, "[基準] ", "") & Manifest.CreatedAt & "  " & Manifest.Label &
                        "  (" & Manifest.Files.Count.ToString() & "ファイル)"
+            If Not String.IsNullOrWhiteSpace(Manifest.StreamTitle) Then text &= "  配信: " & Manifest.StreamTitle.Trim()
+            If Manifest.Tags IsNot Nothing AndAlso Manifest.Tags.Count > 0 Then text &= "  タグ: " & String.Join(", ", Manifest.Tags)
             If Not String.IsNullOrWhiteSpace(Manifest.Memo) Then text &= "  メモ: " & Manifest.Memo.Trim()
             Return text
         End Get
