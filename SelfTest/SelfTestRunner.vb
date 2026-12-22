@@ -88,7 +88,7 @@ Public Module SelfTestRunner
             Dim knownHtml = DiffHtmlReport.BuildHtml(snap, knownDiffs)
             Check("HTML表ヘッダー行生成", knownHtml.Contains("<tr><th>ファイル名</th><th>変更項目</th><th>変更前(保存時サイズ)</th><th>変更後(現在サイズ)</th></tr>"))
             Check("HTML表の行生成(変更)", knownHtml.Contains("<tr class=""changed""><td>basic\profiles\known.json</td><td>変更</td>") AndAlso
-                  knownHtml.Contains("1,234") AndAlso knownHtml.Contains("5,678"))
+                  knownHtml.Contains((1234).ToString("#,##0")) AndAlso knownHtml.Contains((5678).ToString("#,##0")))
             Check("HTML表の行生成(追加・変更前なし)", knownHtml.Contains("<tr class=""added""><td>only-current.ini</td><td>追加(現在のみ)</td>") AndAlso
                   knownHtml.Contains("<td class=""num"">-</td>"))
             Dim evilDiffs = New List(Of DiffEntry) From {
