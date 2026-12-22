@@ -69,6 +69,25 @@ Public Module SelfTestRunner
             Check("テキスト差分に変更行", textDiff.Contains("8000") AndAlso textDiff.Contains("6000"))
             Check("配信キーがマスクされる", Not textDiff.Contains("DUMMY-SECRET-VALUE"))
             Check("マスク表示あり", textDiff.Contains("********"))
+
+            ' ---- HTML差分レポート書き出し (hub484) ----
+            Dim reportHtml = DiffHtmlReport.BuildHtml(snap, diffs)
+            Check("HTMLレポート生成", reportHtml.Contains("<table") AndAlso reportHtml.Contains("差分レポート"))
+            Check("HTMLレポートに変更ファイル", reportHtml.Contains("配信プロファイル.json"))
+            Check("HTMLレポートに変更種別", reportHtml.Contains("変更") AndAlso reportHtml.Contains("追加(現在のみ)"))
+            Check("HTMLレポートは外部リソースなし",
+                  Not reportHtml.Contains("http://") AndAlso Not reportHtml.Contains("https://") AndAlso
+                  Not reportHtml.Contains("<script") AndAlso Not reportHtml.Contains("<link"))
+            Check("HTMLレポートに秘密情報を含まない", Not reportHtml.Contains("DUMMY-SECRET-VALUE"))
+            Dim evilDiffs = New List(Of DiffEntry) From {
+                New DiffEntry With {.RelativePath = "<b>&.ini", .Kind = DiffKind.Changed,
+                                    .SnapshotSize = 1, .CurrentSize = 2}}
+            Dim evilHtml = DiffHtmlReport.BuildHtml(snap, evilDiffs)
+            Check("HTMLエスケープ", evilHtml.Contains("&lt;b&gt;&amp;.ini") AndAlso Not evilHtml.Contains("<b>&.ini"))
+            Dim reportPath = Path.Combine(root, "diff-report.html")
+            Check("HTMLレポート書き出し", DiffHtmlReport.ExportHtml(snap, diffs, reportPath) AndAlso File.Exists(reportPath))
+            Check("HTMLレポート書き出し失敗時はFalse",
+                  Not DiffHtmlReport.ExportHtml(snap, diffs, Path.Combine(root, "no-such-dir", "x", "report.html")))
             Check("MaskLine単体", Not Masking.MaskLine("password = hunter2dummy").Contains("hunter2dummy"))
             Check("通常行はそのまま", Masking.MaskLine("bitrate = 6000") = "bitrate = 6000")
 
