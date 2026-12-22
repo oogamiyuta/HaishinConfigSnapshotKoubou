@@ -27,7 +27,7 @@ Public Class MainForm
         Font = New Font("Yu Gothic UI", 10)
         StartPosition = FormStartPosition.CenterScreen
 
-        Dim top As New TableLayoutPanel With {.Dock = DockStyle.Top, .Height = 222, .ColumnCount = 4, .Padding = New Padding(10)}
+        Dim top As New TableLayoutPanel With {.Dock = DockStyle.Top, .Height = 258, .ColumnCount = 4, .Padding = New Padding(10)}
         top.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 130))
         top.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
         top.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 150))
@@ -81,7 +81,17 @@ Public Class MainForm
         Dim importButton As New Button With {.Text = "ZIPを取り込む...", .Dock = DockStyle.Fill}
         AddHandler importButton.Click, AddressOf OnImportZip
         top.Controls.Add(importButton, 3, 5)
-        For r = 0 To 5
+
+        Dim htmlNote As New Label With {
+            .Text = "差分レポート: 選択中のスナップショットと現在の設定の差分をHTMLで書き出し(配信トラブルの振り返り用。設定内容や秘密情報は含みません)",
+            .Dock = DockStyle.Fill, .AutoSize = False}
+        top.Controls.Add(htmlNote, 0, 6)
+        top.SetColumnSpan(htmlNote, 2)
+        Dim htmlButton As New Button With {.Text = "HTMLレポート書き出し", .Dock = DockStyle.Fill}
+        AddHandler htmlButton.Click, AddressOf OnExportHtmlReport
+        top.Controls.Add(htmlButton, 2, 6)
+        top.SetColumnSpan(htmlButton, 2)
+        For r = 0 To 6
             top.RowStyles.Add(New RowStyle(SizeType.Absolute, If(r = 4, 42, 36)))
         Next
 
@@ -200,6 +210,35 @@ Public Class MainForm
             Try
                 Dim manifest = SnapshotArchive.ExportSnapshot(snap, dialog.FileName)
                 _status.Text = "ZIPに書き出しました: " & dialog.FileName & " (" & manifest.Files.Count.ToString() & "ファイル)"
+            Catch ex As Exception
+                MessageBox.Show(Me, ex.Message, "書き出せませんでした", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+            End Try
+        End Using
+    End Sub
+
+    ''' <summary>現在の差分表示結果をHTMLレポートとして書き出す (hub484)。</summary>
+    Private Sub OnExportHtmlReport(sender As Object, e As EventArgs)
+        Dim snap = SelectedSnapshot()
+        If snap Is Nothing Then
+            MessageBox.Show(Me, "書き出すスナップショットを選んでください。", "HTMLレポート書き出し",
+                            MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Return
+        End If
+        If _diffs Is Nothing OrElse _diffs.Count = 0 Then ShowDiff()
+        Using dialog As New SaveFileDialog()
+            dialog.Filter = "HTMLファイル (*.html)|*.html"
+            dialog.FileName = "diff-report_" &
+                              SnapshotStore.SanitizeLabel(snap.Manifest.Label) & "_" &
+                              snap.Manifest.CreatedAt.Replace(":", "").Replace(" ", "_").Replace("-", "") & ".html"
+            If dialog.ShowDialog(Me) <> DialogResult.OK Then Return
+            Try
+                If DiffHtmlReport.ExportHtml(snap, _diffs, dialog.FileName) Then
+                    _status.Text = "HTMLレポートを書き出しました: " & dialog.FileName &
+                                   " (" & _diffs.Count.ToString() & "ファイル)"
+                Else
+                    MessageBox.Show(Me, "HTMLレポートを書き出せませんでした。詳細はクラッシュログを確認してください。",
+                                    "書き出せませんでした", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                End If
             Catch ex As Exception
                 MessageBox.Show(Me, ex.Message, "書き出せませんでした", MessageBoxButtons.OK, MessageBoxIcon.Warning)
             End Try
