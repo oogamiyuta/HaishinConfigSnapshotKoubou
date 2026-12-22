@@ -69,6 +69,44 @@ Public Module SelfTestRunner
             Check("テキスト差分に変更行", textDiff.Contains("8000") AndAlso textDiff.Contains("6000"))
             Check("配信キーがマスクされる", Not textDiff.Contains("DUMMY-SECRET-VALUE"))
             Check("マスク表示あり", textDiff.Contains("********"))
+
+            ' ---- HTML差分レポート書き出し (hub322 / hub484) ----
+            Dim reportHtml = DiffHtmlReport.BuildHtml(snap, diffs)
+            Check("HTMLレポート生成", reportHtml.Contains("<table") AndAlso reportHtml.Contains("差分レポート"))
+            Check("HTMLレポートに変更ファイル", reportHtml.Contains("配信プロファイル.json"))
+            Check("HTMLレポートに変更種別", reportHtml.Contains("変更") AndAlso reportHtml.Contains("追加(現在のみ)"))
+            Check("HTMLレポートは外部リソースなし",
+                  Not reportHtml.Contains("http://") AndAlso Not reportHtml.Contains("https://") AndAlso
+                  Not reportHtml.Contains("<script") AndAlso Not reportHtml.Contains("<link"))
+            Check("HTMLレポートに秘密情報を含まない", Not reportHtml.Contains("DUMMY-SECRET-VALUE"))
+            ' 表の行生成: ファイル名・変更項目・変更前後の値(サイズ)が1行になる
+            Dim knownDiffs = New List(Of DiffEntry) From {
+                New DiffEntry With {.RelativePath = "basic\profiles\known.json", .Kind = DiffKind.Changed,
+                                    .SnapshotSize = 1234, .CurrentSize = 5678},
+                New DiffEntry With {.RelativePath = "only-current.ini", .Kind = DiffKind.AddedInCurrent,
+                                    .SnapshotSize = -1, .CurrentSize = 42}}
+            Dim knownHtml = DiffHtmlReport.BuildHtml(snap, knownDiffs)
+            Check("HTML表ヘッダー行生成", knownHtml.Contains("<tr><th>ファイル名</th><th>変更項目</th><th>変更前(保存時サイズ)</th><th>変更後(現在サイズ)</th></tr>"))
+            Check("HTML表の行生成(変更)", knownHtml.Contains("<tr class=""changed""><td>basic\profiles\known.json</td><td>変更</td>") AndAlso
+                  knownHtml.Contains("1,234") AndAlso knownHtml.Contains("5,678"))
+            Check("HTML表の行生成(追加・変更前なし)", knownHtml.Contains("<tr class=""added""><td>only-current.ini</td><td>追加(現在のみ)</td>") AndAlso
+                  knownHtml.Contains("<td class=""num"">-</td>"))
+            Dim evilDiffs = New List(Of DiffEntry) From {
+                New DiffEntry With {.RelativePath = "<b>&.ini", .Kind = DiffKind.Changed,
+                                    .SnapshotSize = 1, .CurrentSize = 2}}
+            Dim evilHtml = DiffHtmlReport.BuildHtml(snap, evilDiffs)
+            Check("HTMLエスケープ", evilHtml.Contains("&lt;b&gt;&amp;.ini") AndAlso Not evilHtml.Contains("<b>&.ini"))
+            ' 空差分: ヘッダーと「差分はありません」だけが出て、データ行は出ない
+            Dim emptySnap = New SnapshotInfo With {
+                .Manifest = New SnapshotManifest With {.Label = "空テスト", .CreatedAt = "2026-12-22 00:00:00", .TargetName = "obs"}}
+            Dim emptyHtml = DiffHtmlReport.BuildHtml(emptySnap, New List(Of DiffEntry)())
+            Check("HTML空差分", emptyHtml.Contains("<th>ファイル名</th>") AndAlso emptyHtml.Contains("差分はありません") AndAlso
+                  emptyHtml.Contains("変更 0件") AndAlso Not emptyHtml.Contains("class=""changed"""))
+            Check("HTML空差分(Nothingでも生成)", DiffHtmlReport.BuildHtml(emptySnap, Nothing).Contains("差分はありません"))
+            Dim reportPath = Path.Combine(root, "diff-report.html")
+            Check("HTMLレポート書き出し", DiffHtmlReport.ExportHtml(snap, diffs, reportPath) AndAlso File.Exists(reportPath))
+            Check("HTMLレポート書き出し失敗時はFalse",
+                  Not DiffHtmlReport.ExportHtml(snap, diffs, Path.Combine(root, "no-such-dir", "x", "report.html")))
             Check("MaskLine単体", Not Masking.MaskLine("password = hunter2dummy").Contains("hunter2dummy"))
             Check("通常行はそのまま", Masking.MaskLine("bitrate = 6000") = "bitrate = 6000")
 
