@@ -224,7 +224,14 @@ Public Class MainForm
                             MessageBoxButtons.OK, MessageBoxIcon.Information)
             Return
         End If
-        If _diffs Is Nothing OrElse _diffs.Count = 0 Then ShowDiff()
+        Dim targetDir = _targetBox.Text.Trim()
+        If Not Directory.Exists(targetDir) Then
+            MessageBox.Show(Me, "対象フォルダが見つかりません。対象フォルダを選んでから書き出してください。", "HTMLレポート書き出し",
+                            MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Return
+        End If
+        ShowDiff()
+        If _diffs Is Nothing Then Return
         Using dialog As New SaveFileDialog()
             dialog.Filter = "HTMLファイル (*.html)|*.html"
             dialog.FileName = "diff-report_" &
