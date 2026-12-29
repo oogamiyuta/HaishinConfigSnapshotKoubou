@@ -45,6 +45,25 @@ Public Module SelfTestRunner
             Check("ラベル記録", snap.Manifest.Label = "配信前")
             Check("ハッシュ記録", snap.Manifest.Files.All(Function(f) f.Sha256.Length = 64))
 
+            ' hub344: 健全性チェック (読み取り専用)。専用の保存先で検証し、他の検証へ影響させない
+            Dim healthStore = Path.Combine(root, "store-health")
+            Dim healthSnap = SnapshotStore.CreateSnapshot(target, healthStore, "健全性チェック用")
+            Dim health = SnapshotHealthCheck.Verify(healthSnap)
+            Check("健全性チェック: 全ファイル正常", health.AllHealthy AndAlso health.FileCount = healthSnap.Manifest.Files.Count)
+            Check("健全性チェック: エラーファイルなし", health.ErrorFiles.Count = 0)
+            Dim healthSummary = SnapshotHealthCheck.FormatSummary(healthSnap, health)
+            Check("健全性チェック: 要約にファイル数", healthSummary.Contains("ファイル数: " & healthSnap.Manifest.Files.Count.ToString()))
+            ' スナップショット側の1ファイルを壊し、1ファイルを消す (対象フォルダは触らない)
+            File.WriteAllBytes(SnapshotStore.SnapshotFilePath(healthSnap, "scene.bin"), New Byte() {9, 9, 9})
+            File.Delete(SnapshotStore.SnapshotFilePath(healthSnap, "global.ini"))
+            Dim health2 = SnapshotHealthCheck.Verify(healthSnap)
+            Check("健全性チェック: 破損と欠落を検出", health2.ErrorFiles.Count = 2)
+            Check("健全性チェック: エラーファイル名に破損ファイル", health2.ErrorFiles.Contains("scene.bin"))
+            Check("健全性チェック: エラーファイル名に欠落ファイル", health2.ErrorFiles.Contains("global.ini"))
+            Check("健全性チェック: 対象フォルダは不変更",
+                  File.Exists(Path.Combine(target, "global.ini")) AndAlso
+                  File.ReadAllBytes(Path.Combine(target, "scene.bin")).Length = 4)
+
             Dim listed = SnapshotStore.ListSnapshots(store)
             Check("一覧取得1件", listed.Count = 1 AndAlso listed(0).Manifest.Label = "配信前")
 
@@ -338,6 +357,72 @@ Public Module SelfTestRunner
                 Catch
                 End Try
             End Try
+
+            ' ---- OBS主要項目の変更要約 (hub353、読み取り専用) ----
+            Dim iniBefore = String.Join(vbLf, {
+                "[General]", "Name=テスト",
+                "[Output]", "Mode=Simple",
+                "[SimpleOutput]", "VBitrate=6000", "ABitrate=160", "StreamEncoder=ffmpeg_nvenc", "RecQuality=Stream",
+                "[Video]", "BaseCX=1920", "BaseCY=1080", "OutputCX=1920", "OutputCY=1080", "FPSCommon=60",
+                "ColorFormat=NV12", "ColorSpace=709", "ColorRange=Partial",
+                "[Audio]", "SampleRate=48000", "ChannelSetup=Stereo"}) & vbLf
+            Dim iniAfter = iniBefore.Replace("OutputCX=1920", "OutputCX=1280").Replace("OutputCY=1080", "OutputCY=720").
+                Replace("FPSCommon=60", "FPSCommon=30").Replace("VBitrate=6000", "VBitrate=8000")
+            Dim extracted = ObsSettingsSummary.ExtractKeyItems(iniBefore)
+            Dim extractedMap = extracted.ToDictionary(Function(kv) kv.Key, Function(kv) kv.Value)
+            Check("OBS項目抽出: 出力解像度", extractedMap("出力(スケーリング)解像度") = "1920x1080")
+            Check("OBS項目抽出: 基本解像度", extractedMap("基本(キャンバス)解像度") = "1920x1080")
+            Check("OBS項目抽出: FPS", extractedMap("FPS") = "60")
+            Check("OBS項目抽出: 映像ビットレート", extractedMap("映像ビットレート(配信)") = "6000 kbps")
+            Check("OBS項目抽出: エンコーダ", extractedMap("映像エンコーダ(配信)") = "ffmpeg_nvenc")
+            Check("OBS項目抽出: 空テキストは0件", ObsSettingsSummary.ExtractKeyItems("").Count = 0)
+            Dim iniChanges = ObsSettingsSummary.CompareIni(iniBefore, iniAfter, "basic\profiles\テスト\basic.ini")
+            Dim changedNames = iniChanges.Select(Function(c) c.ItemName).ToList()
+            Check("OBS比較: 変更は3件だけ", iniChanges.Count = 3)
+            Check("OBS比較: 出力解像度の前後値",
+                  iniChanges.Single(Function(c) c.ItemName = "出力(スケーリング)解像度").BeforeValue = "1920x1080" AndAlso
+                  iniChanges.Single(Function(c) c.ItemName = "出力(スケーリング)解像度").AfterValue = "1280x720")
+            Check("OBS比較: FPSの前後値",
+                  iniChanges.Single(Function(c) c.ItemName = "FPS").BeforeValue = "60" AndAlso
+                  iniChanges.Single(Function(c) c.ItemName = "FPS").AfterValue = "30")
+            Check("OBS比較: 同じ項目は出ない",
+                  Not changedNames.Contains("基本(キャンバス)解像度") AndAlso Not changedNames.Contains("映像エンコーダ(配信)"))
+            Check("OBS比較: 同一テキストは変更なし", ObsSettingsSummary.CompareIni(iniBefore, iniBefore, "basic.ini").Count = 0)
+            Check("OBS比較: 片方だけの項目は(未設定)",
+                  ObsSettingsSummary.CompareIni("", iniBefore, "basic.ini").
+                      All(Function(c) c.BeforeValue = "(未設定)"))
+            ' 詳細モード (Advanced) の保存先セクションからも読める
+            Dim iniAdvanced = String.Join(vbLf, {
+                "[Output]", "Mode=Advanced",
+                "[AdvOut]", "Encoder=obs_nvenc", "Track1Bitrate=9000",
+                "[Video]", "FPSNum=60000", "FPSDen=1001"}) & vbLf
+            Dim advancedMap = ObsSettingsSummary.ExtractKeyItems(iniAdvanced).
+                ToDictionary(Function(kv) kv.Key, Function(kv) kv.Value)
+            Check("OBS項目抽出: 詳細モードのエンコーダ", advancedMap("映像エンコーダ(配信)") = "obs_nvenc")
+            Check("OBS項目抽出: 詳細モードのビットレート", advancedMap("映像ビットレート(配信)") = "9000 kbps")
+            Check("OBS項目抽出: FPS分数形式", advancedMap("FPS") = "59.94")
+
+            ' スナップショット経由の比較 (ダミーOBSフォルダのみ、実設定には触れない)
+            Dim obsTarget = Path.Combine(root, "obs-dummy")
+            Dim obsProfileDir = Path.Combine(obsTarget, "basic", "profiles", "テスト")
+            Directory.CreateDirectory(obsProfileDir)
+            File.WriteAllText(Path.Combine(obsProfileDir, "basic.ini"), iniBefore, New Text.UTF8Encoding(False))
+            Dim obsSnap = SnapshotStore.CreateSnapshot(obsTarget, Path.Combine(root, "store-obs"), "OBS要約用")
+            Check("OBS要約: basic.iniを検出", ObsSettingsSummary.FindBasicIniPaths(obsSnap).Count = 1)
+            Check("OBS要約: 保存直後は変更なし", ObsSettingsSummary.CompareSnapshot(obsSnap, obsTarget).Count = 0)
+            File.WriteAllText(Path.Combine(obsProfileDir, "basic.ini"), iniAfter, New Text.UTF8Encoding(False))
+            Dim snapChanges = ObsSettingsSummary.CompareSnapshot(obsSnap, obsTarget)
+            Check("OBS要約: スナップショット比較で3件", snapChanges.Count = 3)
+            Check("OBS要約: スナップショット側ファイルは不変更",
+                  SnapshotStore.ReadTextSafe(SnapshotStore.SnapshotFilePath(obsSnap, "basic\profiles\テスト\basic.ini")) = iniBefore)
+            Dim summaryText = ObsSettingsSummary.FormatSummary(snapChanges, 1)
+            Check("OBS要約: 対照表の見出しと行",
+                  summaryText.Contains("項目名 | 変更前(保存時) | 変更後(現在)") AndAlso
+                  summaryText.Contains("映像ビットレート(配信) | 6000 kbps | 8000 kbps"))
+            Check("OBS要約: basic.iniなしの文言",
+                  ObsSettingsSummary.FormatSummary(New List(Of ObsSettingChange)(), 0).Contains("見つからない"))
+            Check("OBS要約: 変更なしの文言",
+                  ObsSettingsSummary.FormatSummary(New List(Of ObsSettingChange)(), 1).Contains("変更はありません"))
 
             ' 存在しない対象は例外
             Dim threw = False
