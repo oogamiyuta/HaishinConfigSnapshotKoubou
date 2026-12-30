@@ -27,7 +27,7 @@ Public Class MainForm
         Font = New Font("Yu Gothic UI", 10)
         StartPosition = FormStartPosition.CenterScreen
 
-        Dim top As New TableLayoutPanel With {.Dock = DockStyle.Top, .Height = 258, .ColumnCount = 4, .Padding = New Padding(10)}
+        Dim top As New TableLayoutPanel With {.Dock = DockStyle.Top, .Height = 294, .ColumnCount = 4, .Padding = New Padding(10)}
         top.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 130))
         top.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
         top.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 150))
@@ -91,7 +91,16 @@ Public Class MainForm
         AddHandler htmlButton.Click, AddressOf OnExportHtmlReport
         top.Controls.Add(htmlButton, 2, 6)
         top.SetColumnSpan(htmlButton, 2)
-        For r = 0 To 6
+        Dim baselineCompareNote As New Label With {
+            .Text = "基準との比較: 基準スナップショット(正常時の設定)と現在の設定の差分を、いつもの差分表示で確認します(基準は1件だけです)",
+            .Dock = DockStyle.Fill, .AutoSize = False}
+        top.Controls.Add(baselineCompareNote, 0, 7)
+        top.SetColumnSpan(baselineCompareNote, 2)
+        Dim compareBaselineButton As New Button With {.Text = "基準と比較", .Dock = DockStyle.Fill}
+        AddHandler compareBaselineButton.Click, AddressOf OnCompareWithBaseline
+        top.Controls.Add(compareBaselineButton, 2, 7)
+        top.SetColumnSpan(compareBaselineButton, 2)
+        For r = 0 To 7
             top.RowStyles.Add(New RowStyle(SizeType.Absolute, If(r = 4, 42, 36)))
         Next
 
@@ -193,6 +202,36 @@ Public Class MainForm
         Catch ex As Exception
             MessageBox.Show(Me, ex.Message, "反映できませんでした", MessageBoxButtons.OK, MessageBoxIcon.Warning)
         End Try
+    End Sub
+
+    ''' <summary>基準スナップショットと現在の設定を比較し、既存の差分表示へ出す(hub380)。</summary>
+    Private Sub OnCompareWithBaseline(sender As Object, e As EventArgs)
+        RefreshSnapshots()
+        Dim baseline = SnapshotStore.FindBaseline(_storeBox.Text.Trim())
+        If baseline Is Nothing Then
+            MessageBox.Show(Me, SnapshotStore.NoBaselineMessage, "基準と比較",
+                            MessageBoxButtons.OK, MessageBoxIcon.Information)
+            _status.Text = "基準スナップショットが設定されていません"
+            Return
+        End If
+        If Not Directory.Exists(_targetBox.Text.Trim()) Then
+            MessageBox.Show(Me, "対象フォルダが見つかりません。対象フォルダを選んでください。", "基準と比較",
+                            MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Return
+        End If
+        Dim index = -1
+        For i = 0 To _snapshots.Count - 1
+            If String.Equals(_snapshots(i).FolderPath, baseline.FolderPath, StringComparison.OrdinalIgnoreCase) Then index = i : Exit For
+        Next
+        If index < 0 Then
+            MessageBox.Show(Me, SnapshotStore.NoBaselineMessage, "基準と比較",
+                            MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Return
+        End If
+        _snapshotList.Items(index).Selected = True
+        ShowDiff()
+        Dim changed = _diffs.Where(Function(d) d.Kind <> DiffKind.Same).Count()
+        _status.Text = "基準と比較: " & baseline.DisplayName & " / 差分 " & changed.ToString() & "件"
     End Sub
 
     Private Sub OnExportZip(sender As Object, e As EventArgs)

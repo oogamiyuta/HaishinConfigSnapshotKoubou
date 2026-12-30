@@ -135,6 +135,35 @@ Public Module SelfTestRunner
             Check("基準マーク解除とメモ消去", Not snapCleared.Manifest.IsBaseline AndAlso snapCleared.Manifest.Memo = "")
             Check("通常表示に基準マークなし", Not snapCleared.DisplayName.Contains("[基準]"))
 
+            ' ---- 基準は1件だけ+基準との比較 (hub380) ----
+            Dim noBaselineStore = Path.Combine(root, "store-nobaseline")
+            Directory.CreateDirectory(noBaselineStore)
+            Check("基準なしではFindBaselineがNothing", SnapshotStore.FindBaseline(noBaselineStore) Is Nothing)
+            Check("基準なしの案内文(日本語)", SnapshotStore.NoBaselineMessage.Contains("基準スナップショットが設定されていません"))
+            SnapshotStore.SetBaselineAndMemo(snap, True, "第一の基準")
+            Check("基準を設定できる", SnapshotStore.FindBaseline(store) IsNot Nothing AndAlso
+                  SnapshotStore.FindBaseline(store).FolderPath = snap.FolderPath)
+            SnapshotStore.SetBaselineAndMemo(snap2, True, "第二の基準")
+            Dim snapAfterSecond = SnapshotStore.LoadSnapshot(snap.FolderPath)
+            Dim baselineAfterSecond = SnapshotStore.LoadSnapshot(baseline.FolderPath)
+            Check("基準は1件だけ(前の基準は外れる)", Not snapAfterSecond.Manifest.IsBaseline AndAlso Not baselineAfterSecond.Manifest.IsBaseline)
+            Check("基準は1件だけ(件数)", SnapshotStore.ListSnapshots(store).Where(Function(s) s.Manifest.IsBaseline).Count() = 1)
+            Check("基準は1件だけ(FindBaselineは最新)", SnapshotStore.FindBaseline(store).FolderPath = snap2.FolderPath)
+            Dim createdBaseline = SnapshotStore.CreateSnapshot(target, store, "作成時の基準", True, "作成時に基準指定")
+            Check("作成時に基準指定すると他は外れる", Not SnapshotStore.LoadSnapshot(snap2.FolderPath).Manifest.IsBaseline AndAlso
+                  SnapshotStore.FindBaseline(store).FolderPath = createdBaseline.FolderPath)
+            File.WriteAllText(Path.Combine(target, "global.ini"),
+                              "[General]" & vbLf & "Language=en-US" & vbLf, New Text.UTF8Encoding(False))
+            File.WriteAllText(Path.Combine(target, "extra.ini"), "[Extra]" & vbLf & "A=1" & vbLf, New Text.UTF8Encoding(False))
+            File.Delete(Path.Combine(target, "new-game.ini"))
+            Dim baselineFound = SnapshotStore.FindBaseline(store)
+            Dim baselineDiffs = DiffEngine.Compare(baselineFound, target)
+            Dim baselineByPath = baselineDiffs.ToDictionary(Function(d) d.RelativePath, Function(d) d.Kind, StringComparer.OrdinalIgnoreCase)
+            Check("基準との比較で変更検出", baselineByPath("global.ini") = DiffKind.Changed)
+            Check("基準との比較で追加検出", baselineByPath("extra.ini") = DiffKind.AddedInCurrent)
+            Check("基準との比較で削除検出", baselineByPath("new-game.ini") = DiffKind.OnlyInSnapshot)
+            Check("基準との比較で差分あり", baselineDiffs.Any(Function(d) d.Kind <> DiffKind.Same))
+
             ' 旧形式manifest(基準項目なし)も読める
             Dim legacyDir = Path.Combine(store, "legacy-snapshot")
             Directory.CreateDirectory(Path.Combine(legacyDir, "files"))

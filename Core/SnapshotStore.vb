@@ -121,6 +121,7 @@ Public Module SnapshotStore
         Next
         manifest.Skipped = skipped
         SaveManifest(folder, manifest)
+        If isBaseline Then ClearOtherBaselines(storeRoot, folder)
         EnvironmentCollector.SaveTo(folder, manifest.Environment)
         Return New SnapshotInfo With {.FolderPath = folder, .Manifest = manifest}
     End Function
@@ -143,7 +144,31 @@ Public Module SnapshotStore
         snapshot.Manifest.IsBaseline = isBaseline
         snapshot.Manifest.Memo = If(memo, "").Trim()
         SaveManifest(snapshot.FolderPath, snapshot.Manifest)
+        If isBaseline Then ClearOtherBaselines(Path.GetDirectoryName(snapshot.FolderPath), snapshot.FolderPath)
         Return snapshot
+    End Function
+
+    ''' <summary>基準スナップショットが無い場合に画面へ出す案内文(hub380)。</summary>
+    Public Const NoBaselineMessage As String = "基準スナップショットが設定されていません。正常に配信できたスナップショットを選んで「基準にする」にチェックし、「選択中へ基準/メモ反映」を押してください。"
+
+    ''' <summary>指定した1件以外の基準マークを外す(メモは残す)。基準を常に1件だけにするため(hub380)。</summary>
+    Private Sub ClearOtherBaselines(storeRoot As String, keepFolder As String)
+        If String.IsNullOrWhiteSpace(storeRoot) Then Return
+        For Each other In ListSnapshots(storeRoot)
+            If other.Manifest.IsBaseline AndAlso
+               Not String.Equals(other.FolderPath, keepFolder, StringComparison.OrdinalIgnoreCase) Then
+                other.Manifest.IsBaseline = False
+                SaveManifest(other.FolderPath, other.Manifest)
+            End If
+        Next
+    End Sub
+
+    ''' <summary>保存先の中で基準マークが付いたスナップショットを返す。無ければ Nothing(hub380)。</summary>
+    Public Function FindBaseline(storeRoot As String) As SnapshotInfo
+        For Each snap In ListSnapshots(storeRoot)
+            If snap.Manifest.IsBaseline Then Return snap
+        Next
+        Return Nothing
     End Function
 
     Public Function LoadSnapshot(folder As String) As SnapshotInfo
