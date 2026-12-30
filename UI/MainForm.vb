@@ -27,7 +27,7 @@ Public Class MainForm
         Font = New Font("Yu Gothic UI", 10)
         StartPosition = FormStartPosition.CenterScreen
 
-        Dim top As New TableLayoutPanel With {.Dock = DockStyle.Top, .Height = 294, .ColumnCount = 4, .Padding = New Padding(10)}
+        Dim top As New TableLayoutPanel With {.Dock = DockStyle.Top, .Height = 330, .ColumnCount = 4, .Padding = New Padding(10)}
         top.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 130))
         top.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
         top.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 150))
@@ -100,7 +100,17 @@ Public Class MainForm
         AddHandler compareBaselineButton.Click, AddressOf OnCompareWithBaseline
         top.Controls.Add(compareBaselineButton, 2, 7)
         top.SetColumnSpan(compareBaselineButton, 2)
-        For r = 0 To 7
+
+        Dim verifyNote As New Label With {
+            .Text = "健全性チェック: 選択中のスナップショットの保存内容が壊れていないか、読み取り専用で確認します(現在の設定もスナップショットも変更しません)",
+            .Dock = DockStyle.Fill, .AutoSize = False}
+        top.Controls.Add(verifyNote, 0, 8)
+        top.SetColumnSpan(verifyNote, 2)
+        Dim verifyButton As New Button With {.Text = "健全性チェック", .Dock = DockStyle.Fill}
+        AddHandler verifyButton.Click, AddressOf OnVerifySnapshot
+        top.Controls.Add(verifyButton, 2, 8)
+        top.SetColumnSpan(verifyButton, 2)
+        For r = 0 To 8
             top.RowStyles.Add(New RowStyle(SizeType.Absolute, If(r = 4, 42, 36)))
         Next
 
@@ -325,6 +335,20 @@ Public Class MainForm
         End Using
     End Sub
 
+    ''' <summary>選択中スナップショットの健全性チェック (hub344、読み取り専用)。</summary>
+    Private Sub OnVerifySnapshot(sender As Object, e As EventArgs)
+        Dim snap = SelectedSnapshot()
+        If snap Is Nothing Then
+            MessageBox.Show(Me, "チェックするスナップショットを選んでください。", "健全性チェック",
+                            MessageBoxButtons.OK, MessageBoxIcon.Information)
+            Return
+        End If
+        Dim result = SnapshotHealthCheck.Verify(snap)
+        _diffText.Text = SnapshotHealthCheck.FormatSummary(snap, result).Replace(vbLf, vbCrLf)
+        _status.Text = "健全性チェック: " & result.FileCount.ToString() & "ファイル中 " &
+                       result.HealthyCount.ToString() & "件正常 / エラー " & result.ErrorFiles.Count.ToString() & "件"
+    End Sub
+
     Private Sub RefreshSnapshots()
         _snapshots = SnapshotStore.ListSnapshots(_storeBox.Text.Trim())
         _snapshotList.Items.Clear()
@@ -365,7 +389,12 @@ Public Class MainForm
         Next
         Dim changed = _diffs.Where(Function(d) d.Kind <> DiffKind.Same).Count()
         _status.Text = snap.DisplayName & " / 差分 " & changed.ToString() & "件"
+        ' hub353: OBS主要項目 (解像度・FPS・ビットレート等) の変更前後を対照表で要約する (読み取り専用)
+        Dim obsSummary = ObsSettingsSummary.FormatSummary(
+            ObsSettingsSummary.CompareSnapshot(snap, _targetBox.Text.Trim()),
+            ObsSettingsSummary.FindBasicIniPaths(snap).Count)
         _diffText.Text = EnvironmentCollector.Summarize(snap.Manifest.Environment).Replace(vbLf, vbCrLf) & vbCrLf & vbCrLf &
+                         obsSummary.Replace(vbLf, vbCrLf) & vbCrLf & vbCrLf &
                          "変更行を選ぶとテキスト差分(- 保存時 / + 現在)が出ます。"
     End Sub
 
