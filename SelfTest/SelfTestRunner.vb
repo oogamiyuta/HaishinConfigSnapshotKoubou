@@ -75,6 +75,29 @@ Public Module SelfTestRunner
             File.WriteAllText(Path.Combine(target, "new-game.ini"), "[Game]" & vbLf & "Fps=120" & vbLf, New Text.UTF8Encoding(False))
             File.Delete(Path.Combine(target, "scene.bin"))
 
+            ' hub360: 復元前の現在の状態を専用保存先に退避する
+            Dim preStore = Path.Combine(root, "store-prerestore")
+            Dim preTarget = Path.Combine(root, "prerestore-dummy")
+            Directory.CreateDirectory(preTarget)
+            Dim preFile = Path.Combine(preTarget, "settings.ini")
+            File.WriteAllText(preFile, "Value=before", New Text.UTF8Encoding(False))
+            Dim restoreTarget = SnapshotStore.CreateSnapshot(preTarget, preStore, "復元対象A")
+            Dim originalHash = SnapshotStore.ComputeSha256(SnapshotStore.SnapshotFilePath(restoreTarget, "settings.ini"))
+            File.WriteAllText(preFile, "Value=current", New Text.UTF8Encoding(False))
+            Dim preSnap = RestorePreSave.CreatePreRestoreSnapshot(preTarget, preStore, restoreTarget)
+            Dim preHash = SnapshotStore.ComputeSha256(SnapshotStore.SnapshotFilePath(preSnap, "settings.ini"))
+            Check("復元前保存: ラベルに復元対象と日時", preSnap.Manifest.Label.StartsWith("復元前自動保存") AndAlso
+                  preSnap.Manifest.Label.Contains(restoreTarget.Manifest.Label) AndAlso preSnap.Manifest.Label.Contains(restoreTarget.Manifest.CreatedAt))
+            Check("復元前保存: 現在の内容を保存", preHash = SnapshotStore.ComputeSha256(preFile) AndAlso preHash <> originalHash)
+            Dim preList = SnapshotStore.ListSnapshots(preStore)
+            Check("復元前保存: 一覧で2件を区別", preList.Count = 2 AndAlso
+                  preList.Any(Function(s) s.FolderPath = restoreTarget.FolderPath AndAlso s.Manifest.Label = restoreTarget.Manifest.Label) AndAlso
+                  preList.Any(Function(s) s.FolderPath = preSnap.FolderPath AndAlso s.Manifest.Label = preSnap.Manifest.Label) AndAlso
+                  preSnap.DisplayName <> restoreTarget.DisplayName)
+            Check("復元前保存: 復元対象は不変更", SnapshotStore.ComputeSha256(SnapshotStore.SnapshotFilePath(restoreTarget, "settings.ini")) = originalHash)
+            Check("復元前保存: 対象と日時をメモに記録", preSnap.Manifest.Memo.Contains(restoreTarget.Manifest.Label) AndAlso
+                  preSnap.Manifest.Memo.Contains(restoreTarget.Manifest.CreatedAt))
+
             Dim diffs = DiffEngine.Compare(snap, target)
             Dim byPath = diffs.ToDictionary(Function(d) d.RelativePath, Function(d) d.Kind, StringComparer.OrdinalIgnoreCase)
             Check("変更検出", byPath("basic\profiles\配信プロファイル.json") = DiffKind.Changed)
@@ -128,6 +151,22 @@ Public Module SelfTestRunner
                   Not DiffHtmlReport.ExportHtml(snap, diffs, Path.Combine(root, "no-such-dir", "x", "report.html")))
             Check("MaskLine単体", Not Masking.MaskLine("password = hunter2dummy").Contains("hunter2dummy"))
             Check("通常行はそのまま", Masking.MaskLine("bitrate = 6000") = "bitrate = 6000")
+
+            ' hub371: OBSのservice.jsonなどのkey名も表示時に伏せる
+            Dim dummySecret = "DUMMY-SECRET-VALUE-9"
+            Check("マスク: JSONのkey", Not Masking.MaskLine("""key"": """ & dummySecret & """").Contains(dummySecret))
+            Check("マスク: StreamKey", Not Masking.MaskLine("StreamKey=" & dummySecret).Contains(dummySecret))
+            Check("マスク: api_key", Not Masking.MaskLine("api_key: " & dummySecret).Contains(dummySecret))
+            Check("マスク: 通常のJSONとINIは不変更", Masking.MaskLine("""name"": ""メイン配信""") = """name"": ""メイン配信""" AndAlso
+                  Masking.MaskLine("Language=ja-JP") = "Language=ja-JP")
+            Dim secretBefore = Path.Combine(root, "service-before.json")
+            Dim secretAfter = Path.Combine(root, "service-after.json")
+            File.WriteAllText(secretBefore, """key"": ""DUMMY-SECRET-BEFORE""", New Text.UTF8Encoding(False))
+            File.WriteAllText(secretAfter, """key"": ""DUMMY-SECRET-AFTER""", New Text.UTF8Encoding(False))
+            Dim secretDiff = DiffEngine.TextDiff(secretBefore, secretAfter)
+            Check("マスク: keyだけが異なる差分に秘密値を出さない", Not secretDiff.Contains("DUMMY-SECRET-BEFORE") AndAlso
+                  Not secretDiff.Contains("DUMMY-SECRET-AFTER") AndAlso secretDiff.Contains("********"))
+
 
             ' 2件目保存と一覧順序
             Dim snap2 = SnapshotStore.CreateSnapshot(target, store, "変更後")

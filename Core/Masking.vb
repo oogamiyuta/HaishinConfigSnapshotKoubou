@@ -11,16 +11,20 @@ Public Module Masking
 
     Public Function MaskLine(line As String) As String
         If line Is Nothing Then Return ""
-        If Not SecretKeyPattern.IsMatch(line) Then Return line
-        ' "key": "value" / key=value / key: value の値部分を伏せる
-        Dim masked = Regex.Replace(line,
-            "(?i)([""']?(?:stream[_ ]?key|api[_ ]?key|access[_ ]?token|auth[_ ]?token|token|password|passwd|secret|credential|private[_ ]?key|配信キー|パスワード|トークン)[""']?\s*[:=]\s*)(""[^""]*""|'[^']*'|[^\s,}\]]+)",
-            "$1""********""")
-        If masked = line Then
+        ' 区切りより前のキー名だけで判定し、値に秘密情報の語があっても通常行は変えない
+        Dim keyValue = Regex.Match(line, "^\s*([""'][^""']*[""']|[^:=]+?)\s*[:=]\s*(.*)$")
+        If keyValue.Success Then
+            Dim keyName = keyValue.Groups(1).Value
+            If Not Regex.IsMatch(keyName, "(?i)(key|token|password|passwd|secret|credential|配信キー|パスワード|トークン)") Then Return line
+            Dim valueStart = keyValue.Groups(2).Index
+            Dim suffix = If(line.TrimEnd().EndsWith(",", StringComparison.Ordinal), ",", "")
+            Return line.Substring(0, valueStart) & """********""" & suffix
+        End If
+        If SecretKeyPattern.IsMatch(line) Then
             ' 形式が読めない行は行ごと伏せる(安全側)
             Return "(秘密情報を含む可能性があるため非表示)"
         End If
-        Return masked
+        Return line
     End Function
 
     Public Function MaskText(text As String) As String
